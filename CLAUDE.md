@@ -20,7 +20,9 @@ docs/governance/     generated data dictionary
 .github/workflows/   ci.yml, gitleaks.yml (terraform.yml later)
 ```
 
-Commands: `make` (help), `make venv`, `make lint`, `make test`, `make fmt`.
+Commands: `make` (help), `make venv`, `make lint`, `make dictionary`, `make check`, `make test`, `make test-docker`, `make fmt`.
+
+Local PySpark on Windows crashes the Python worker; run Spark tests with `make test-docker` (Linux + Java 17, same as CI).
 
 ## Working agreement
 

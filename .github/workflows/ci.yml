@@ -14,10 +14,23 @@ jobs:
           python-version: "3.12"
       - run: pip install ruff==0.6.9
       - run: ruff check .
+      - run: python -m contract --check
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
 
 # TODO (later phases): add jobs for
-#   - contract --check (data dictionary in sync with the declared contract)
-#   - pytest with local PySpark (Java 17+)
 #   - lambda tests (moto)
 #   - loader smoke test
 #   - dag-validate (Airflow DagBag integrity)

@@ -34,7 +34,7 @@ CloudWatch metrics/alarms + Grafana dashboards
 
 ## Status
 
-Phase 0 — scaffolding.
+Phase 1 — data contract + local PySpark transform
 
 ## Roadmap
 
