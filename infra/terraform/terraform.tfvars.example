@@ -1,0 +1,5 @@
+# Copy to terraform.tfvars (gitignored). All values are optional.
+# region                   = "us-east-1"
+# aws_profile              = "my-profile"
+# landing_retention_days   = 14
+# athena_scan_cutoff_bytes = 1073741824

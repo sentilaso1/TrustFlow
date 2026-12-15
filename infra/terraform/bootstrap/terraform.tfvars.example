@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+alert_emails = ["you@example.com"]
+
+# region             = "us-east-1"
+# aws_profile        = "my-admin-profile"
+# monthly_budget_usd = "1"
+# github_repo        = "owner/repo"

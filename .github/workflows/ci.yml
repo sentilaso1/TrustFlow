@@ -30,6 +30,21 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
 
+  terraform-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+      - run: terraform fmt -check -recursive infra/terraform
+      - name: validate bootstrap
+        working-directory: infra/terraform/bootstrap
+        run: terraform init -backend=false -input=false && terraform validate
+      - name: validate main
+        working-directory: infra/terraform
+        run: terraform init -backend=false -input=false && terraform validate
+
 # TODO (later phases): add jobs for
 #   - lambda tests (moto)
 #   - loader smoke test

@@ -50,3 +50,5 @@ dbt/dbt_packages/
 .idea/
 .vscode/
 *.swp
+
+backend.hcl

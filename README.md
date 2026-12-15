@@ -34,7 +34,14 @@ CloudWatch metrics/alarms + Grafana dashboards
 
 ## Status
 
-Phase 1 — data contract + local PySpark transform
+Phase 2 — Terraform foundation (budget, state, OIDC, lake, catalog, Athena)
+
+### Cost guardrails
+
+- Monthly cost budget (default 1 USD) alerts at 50% and 100% actual and 100% forecast; a zero-spend budget alerts on the first cent.
+- Only free or near-free resources: S3 with SSE-S3, IAM, Glue catalog, Athena. No NAT, DynamoDB, KMS keys, Redshift, Glue jobs or crawlers yet.
+- State locking uses the S3 native lockfile instead of a DynamoDB table.
+- Lifecycle rules expire landing (14d), quarantine (90d) and Athena results (7d); the Athena workgroup caps scans at 1 GiB per query.
 
 ## Roadmap
 

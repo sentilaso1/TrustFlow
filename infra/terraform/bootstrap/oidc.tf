@@ -1,0 +1,196 @@
+# GitHub Actions deploys through OIDC federation: no long-lived AWS keys are stored in GitHub.
+
+data "aws_partition" "current" {}
+
+resource "aws_iam_openid_connect_provider" "github" {
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+}
+
+data "aws_iam_policy_document" "deployer_trust" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    # production environment = apply, pull_request = plan
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:sub"
+      values = [
+        "repo:${var.github_repo}:environment:production",
+        "repo:${var.github_repo}:pull_request",
+      ]
+    }
+  }
+}
+
+resource "aws_iam_role" "deployer" {
+  name                 = "${var.project}-github-deployer"
+  assume_role_policy   = data.aws_iam_policy_document.deployer_trust.json
+  max_session_duration = 3600
+}
+
+locals {
+  account_id = data.aws_caller_identity.current.account_id
+  partition  = data.aws_partition.current.partition
+}
+
+data "aws_iam_policy_document" "deployer" {
+  # Remote state objects, including the native lock file.
+  statement {
+    sid       = "StateObjects"
+    effect    = "Allow"
+    actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.state.arn}/*"]
+  }
+
+  statement {
+    sid       = "StateList"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.state.arn]
+  }
+
+  # Manage project buckets (data lake) only.
+  statement {
+    sid     = "ProjectBuckets"
+    effect  = "Allow"
+    actions = ["s3:*"]
+    resources = [
+      "arn:${local.partition}:s3:::${var.project}-*",
+      "arn:${local.partition}:s3:::${var.project}-*/*",
+    ]
+  }
+
+  statement {
+    sid     = "GlueCatalog"
+    effect  = "Allow"
+    actions = ["glue:*"]
+    resources = [
+      "arn:${local.partition}:glue:${var.region}:${local.account_id}:catalog",
+      "arn:${local.partition}:glue:${var.region}:${local.account_id}:database/*",
+      "arn:${local.partition}:glue:${var.region}:${local.account_id}:table/*/*",
+    ]
+  }
+
+  statement {
+    sid       = "AthenaWorkgroups"
+    effect    = "Allow"
+    actions   = ["athena:*"]
+    resources = ["arn:${local.partition}:athena:${var.region}:${local.account_id}:workgroup/${var.project}*"]
+  }
+
+  statement {
+    sid    = "ProjectRolesAndPolicies"
+    effect = "Allow"
+    actions = [
+      "iam:CreateRole",
+      "iam:DeleteRole",
+      "iam:GetRole",
+      "iam:UpdateRole",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:TagRole",
+      "iam:UntagRole",
+      "iam:ListRoleTags",
+      "iam:PutRolePolicy",
+      "iam:GetRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:ListRolePolicies",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfilesForRole",
+      "iam:CreatePolicy",
+      "iam:DeletePolicy",
+      "iam:GetPolicy",
+      "iam:ListPolicyVersions",
+      "iam:CreatePolicyVersion",
+      "iam:DeletePolicyVersion",
+      "iam:GetPolicyVersion",
+      "iam:TagPolicy",
+      "iam:UntagPolicy",
+      "iam:ListPolicyTags",
+    ]
+    resources = [
+      "arn:${local.partition}:iam::${local.account_id}:role/${var.project}-*",
+      "arn:${local.partition}:iam::${local.account_id}:policy/${var.project}-*",
+    ]
+  }
+
+  # Needed so a Glue job role can be handed to Glue; limited to the project's roles.
+  # Attaching managed policies is limited to policies this project creates, so the
+  # deployer can never attach AWS-managed admin policies (e.g. AdministratorAccess).
+  statement {
+    sid       = "AttachProjectPoliciesOnly"
+    effect    = "Allow"
+    actions   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+    resources = ["arn:${local.partition}:iam::${local.account_id}:role/${var.project}-*"]
+    condition {
+      test     = "ArnLike"
+      variable = "iam:PolicyARN"
+      values   = ["arn:${local.partition}:iam::${local.account_id}:policy/${var.project}-*"]
+    }
+  }
+
+  # The deployer must never be able to widen its own permissions or trust policy.
+  statement {
+    sid    = "DenySelfModification"
+    effect = "Deny"
+    actions = [
+      "iam:PutRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:AttachRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:UpdateRole",
+      "iam:DeleteRole",
+      "iam:PutRolePermissionsBoundary",
+      "iam:DeleteRolePermissionsBoundary",
+    ]
+    resources = ["arn:${local.partition}:iam::${local.account_id}:role/${var.project}-github-deployer"]
+  }
+
+  # The Terraform state bucket is managed by bootstrap only; CI may read/write state but not delete or reconfigure it.
+  statement {
+    sid       = "DenyStateBucketAdmin"
+    effect    = "Deny"
+    actions   = ["s3:DeleteBucket", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy", "s3:PutBucketVersioning", "s3:PutLifecycleConfiguration", "s3:PutBucketPublicAccessBlock"]
+    resources = [aws_s3_bucket.state.arn]
+  }
+
+  statement {
+    sid       = "PassProjectRoles"
+    effect    = "Allow"
+    actions   = ["iam:PassRole"]
+    resources = ["arn:${local.partition}:iam::${local.account_id}:role/${var.project}-*"]
+  }
+
+  statement {
+    sid       = "BudgetsRead"
+    effect    = "Allow"
+    actions   = ["budgets:ViewBudget"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "WhoAmI"
+    effect    = "Allow"
+    actions   = ["sts:GetCallerIdentity"]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "deployer" {
+  name   = "${var.project}-deployer"
+  role   = aws_iam_role.deployer.id
+  policy = data.aws_iam_policy_document.deployer.json
+}
