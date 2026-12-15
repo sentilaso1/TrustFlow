@@ -1,0 +1,40 @@
+# CLAUDE.md — Engineering Reference
+
+TrustFlow: contract-driven AWS pipeline for NYC TLC data. The plan and phases live in
+[PLAN.md](PLAN.md) (Vietnamese) — read the relevant phase section only. Do not edit PLAN.md.
+
+## Repo layout
+
+```
+contract/            data contract (rules + sensitivity) and data-dictionary generator
+lambda/landing_check/ S3-event Lambda + tests
+glue/                Glue PySpark job (shares the contract lib)
+dags/                Airflow DAGs
+dbt/                 dbt-redshift project (own venv)
+infra/terraform/     main config; bootstrap/ = state bucket, lock, GitHub OIDC role
+infra/grafana/       dashboards
+scripts/             reconcile, backfill helpers
+tests/               pytest (contract, transform, lambda, DAG integrity, loader)
+docs/adr/            architecture decision records
+docs/governance/     generated data dictionary
+.github/workflows/   ci.yml, gitleaks.yml (terraform.yml later)
+```
+
+Commands: `make` (help), `make venv`, `make lint`, `make test`, `make fmt`.
+
+## Working agreement
+
+- Implementation is delegated to cheaper models (Sonnet/Haiku subagents or local Antigravity models).
+  The main Opus session plans, reviews diffs and runs verification.
+- Keep token usage low: targeted reads, no whole-file dumps of large files, briefs that point at files
+  instead of pasting code.
+- Never commit secrets (.env, keys, tfstate). gitleaks runs in pre-commit and CI.
+- AWS cost guardrails: create the budget alarm before any other resource; destroy the Redshift
+  Serverless workgroup when idle; use the smallest base capacity.
+
+### Delegation order (decided 2026-12-15)
+
+1. External first: Antigravity CLI `D:\Antigravity\bin\agy -p "<brief>" --model <gemini-…> --mode accept-edits`
+   (check quota with `agy usage`; Gemini bucket first, then Claude bucket).
+2. Only when that quota is exhausted: cheaper Claude subagents (Sonnet/Haiku).
+3. Main session: plan, brief, review, verify.

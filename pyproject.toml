@@ -1,0 +1,17 @@
+[project]
+name = "trustflow"
+version = "0.0.0"
+description = "Contract-driven AWS data pipeline for NYC TLC trip data"
+requires-python = ">=3.12"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = ["data", "logs"]
+
+[tool.ruff.lint]
+# Conservative scope: pyflakes (F) + syntax-level pycodestyle subset (E4/E7/E9).
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+ENV/
+.pytest_cache/
+.ruff_cache/
+
+# Data & logs (never commit datasets)
+data/
+logs/
+*.log
+*.csv
+*.xlsx
+*.parquet
+# ...but keep small committed fixtures and dbt seeds
+!tests/fixtures/**
+!dbt/seeds/*.csv
+
+# dbt
+dbt/target/
+dbt/logs/
+dbt_packages/
+dbt/dbt_packages/
+.user.yml
+
+# Secrets & env
+.env
+.envrc
+.env.local
+*.pem
+*.key
+*.p12
+*.pfx
+*.tfvars
+
+# Terraform
+*.tfstate*
+.terraform/
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# OS & IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp

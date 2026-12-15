@@ -1,0 +1,12 @@
+# Local dev/test dependencies. apache-airflow is intentionally NOT included
+# (run Airflow in Docker; see infra/docker-compose.yml in a later phase).
+pyspark==3.5.2
+pyarrow==17.0.0
+boto3==1.35.36
+moto[s3,awslambda]==5.0.16
+pytest==8.3.3
+ruff==0.6.9
+pre-commit==3.8.0
+
+# dbt goes into its own venv later (pinned deps clash with others) (listed for completeness).
+# dbt-redshift==1.8.1
