@@ -150,3 +150,14 @@ Nguyên tắc: **làm local trước, lên cloud sau** để giữ chi phí th�
 | HVFHV rất lớn (~20M rows/tháng) | Partition theo ngày, xử lý theo tháng, coalesce hợp lý |
 | Schema TLC thay đổi giữa các tháng | Lambda check + contract cast kiểu rõ ràng; ghi vào dq report |
 | Lộ credentials | OIDC cho CI, gitleaks, `.env` gitignored, không key trong code |
+
+## 7. Tiến độ
+
+| Giai đoạn | Trạng thái |
+|---|---|
+| 0 — Môi trường | Xong |
+| 1 — Data contract + transform local | Xong — đã chạy trên dữ liệu thật 2024-01 (`docs/samples/`) |
+| 2 — Terraform nền tảng | Xong — bootstrap (budget, state, OIDC) + lake, Glue Catalog, Athena đã apply; Athena query `dq_reports` OK |
+| 3–10 | Chưa làm |
+
+Ghi chú chi phí: Redshift Serverless và Glue job chỉ tạo khi chạy thật rồi `destroy`; dbt phát triển trên Postgres local.
