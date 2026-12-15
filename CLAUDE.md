@@ -7,6 +7,7 @@ TrustFlow: contract-driven AWS pipeline for NYC TLC data. The plan and phases li
 
 ```
 contract/            data contract (rules + sensitivity) and data-dictionary generator
+ingest/              monthly NYC TLC HTTP-to-S3 landing ingestion
 lambda/landing_check/ S3-event Lambda + tests
 glue/                Glue PySpark job (shares the contract lib)
 dags/                Airflow DAGs

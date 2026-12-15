@@ -175,6 +175,30 @@ data "aws_iam_policy_document" "deployer" {
   }
 
   statement {
+    sid       = "ProjectLambdaFunctions"
+    effect    = "Allow"
+    actions   = ["lambda:*"]
+    resources = ["arn:${local.partition}:lambda:${var.region}:${local.account_id}:function:${var.project}-*"]
+  }
+
+  statement {
+    sid     = "ProjectLogGroups"
+    effect  = "Allow"
+    actions = ["logs:*"]
+    resources = [
+      "arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:/aws/lambda/${var.project}-*",
+      "arn:${local.partition}:logs:${var.region}:${local.account_id}:log-group:/aws/lambda/${var.project}-*:*",
+    ]
+  }
+
+  statement {
+    sid       = "LogGroupDiscovery"
+    effect    = "Allow"
+    actions   = ["logs:DescribeLogGroups"]
+    resources = ["*"]
+  }
+
+  statement {
     sid       = "BudgetsRead"
     effect    = "Allow"
     actions   = ["budgets:ViewBudget"]

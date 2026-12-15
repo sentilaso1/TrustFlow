@@ -34,7 +34,7 @@ CloudWatch metrics/alarms + Grafana dashboards
 
 ## Status
 
-Phase 2 — Terraform foundation (budget, state, OIDC, lake, catalog, Athena)
+Phase 3 — ingest + Lambda landing check
 
 ### Cost guardrails
 

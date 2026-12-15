@@ -27,3 +27,9 @@ variable "athena_scan_cutoff_bytes" {
   type        = number
   default     = 1073741824
 }
+
+variable "landing_max_object_bytes" {
+  description = "Largest landing/ object (bytes) the landing-check Lambda will inspect (default 2 GiB)."
+  type        = number
+  default     = 2147483648
+}

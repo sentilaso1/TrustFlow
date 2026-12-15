@@ -53,3 +53,4 @@ dbt/dbt_packages/
 
 backend.hcl
 *.tfplan
+.build/

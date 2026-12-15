@@ -158,6 +158,7 @@ Nguyên tắc: **làm local trước, lên cloud sau** để giữ chi phí th�
 | 0 — Môi trường | Xong |
 | 1 — Data contract + transform local | Xong — đã chạy trên dữ liệu thật 2024-01 (`docs/samples/`) |
 | 2 — Terraform nền tảng | Xong — bootstrap (budget, state, OIDC) + lake, Glue Catalog, Athena đã apply; Athena query `dq_reports` OK |
-| 3–10 | Chưa làm |
+| 3 — Ingest + Lambda landing check | Xong — Lambda chạy thật: yellow 2024-01 → manifest ACCEPTED, 2.964.624 dòng |
+| 4–10 | Chưa làm |
 
 Ghi chú chi phí: Redshift Serverless và Glue job chỉ tạo khi chạy thật rồi `destroy`; dbt phát triển trên Postgres local.
