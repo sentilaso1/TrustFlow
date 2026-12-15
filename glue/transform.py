@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from pyspark.sql import Column, DataFrame
+from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql import functions as F
 
 from contract.trip_contract import (
@@ -121,6 +121,11 @@ def compile_rule(rule: Rule, year: int, month: int) -> Column:
         ok = (col.isNull() | (col.isNotNull() & in_allowed)) if rule.allow_null else (col.isNotNull() & in_allowed)
         return F.coalesce(ok, F.lit(False))
 
+    if rule.kind == "unique_key":
+        raise ValueError(
+            f"Rule {rule.rule_id!r} has kind 'unique_key' and cannot be compiled as a per-row expression."
+        )
+
     raise ValueError(f"Unsupported rule kind: {rule.kind!r}")
 
 
@@ -196,12 +201,14 @@ def validate(
     else:
         canonical_df = normalize(df, service)
 
+    row_rules = [rule for rule in rules if rule.kind != "unique_key"]
+    unique_rules = [rule for rule in rules if rule.kind == "unique_key"]
+
     failing_exprs = [
         F.when(~compile_rule(rule, year=year, month=month), F.lit(rule.rule_id))
-        for rule in rules
+        for rule in row_rules
     ]
     rejection_col = F.coalesce(*failing_exprs) if failing_exprs else F.lit(None).cast("string")
-    scored = canonical_df.withColumn("rejection_rule", rejection_col)
 
     trip_key_parts = [
         F.coalesce(F.col(col_name).cast("string"), F.lit(""))
@@ -209,14 +216,35 @@ def validate(
     ]
     trip_key_col = F.sha2(F.concat_ws("|", *trip_key_parts), 256)
 
-    accepted = (
-        scored.filter(F.col("rejection_rule").isNull())
-        .drop("rejection_rule")
-        .withColumn("trip_key", trip_key_col)
-        .withColumn("pickup_date", F.to_date(F.col("pickup_ts")))
+    scored = canonical_df.withColumn("rejection_rule", rejection_col).withColumn("trip_key", trip_key_col)
+
+    if unique_rules:
+        unique_rule_id = unique_rules[0].rule_id
+        row_num_col = "_trip_key_row_num"
+        dedup_window = Window.partitionBy("trip_key").orderBy(
+            F.col("rejection_rule").isNotNull().asc(),
+            *[F.col(col_name).asc_nulls_last() for col_name in CANONICAL_COLUMN_NAMES],
+        )
+        scored = (
+            scored.withColumn(row_num_col, F.row_number().over(dedup_window))
+            .withColumn(
+                "rejection_rule",
+                F.when(
+                    F.col("rejection_rule").isNull() & (F.col(row_num_col) > F.lit(1)),
+                    F.lit(unique_rule_id),
+                ).otherwise(F.col("rejection_rule")),
+            )
+            .drop(row_num_col)
+        )
+
+    accepted = scored.filter(F.col("rejection_rule").isNull()).select(
+        *CANONICAL_COLUMN_NAMES,
+        "trip_key",
+        F.to_date(F.col("pickup_ts")).alias("pickup_date"),
     )
     rejected = scored.filter(F.col("rejection_rule").isNotNull()).select(
         *CANONICAL_COLUMN_NAMES,
+        "trip_key",
         "rejection_rule",
     )
 

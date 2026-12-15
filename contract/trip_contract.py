@@ -19,6 +19,7 @@ RuleKind = Literal[
     "ts_order",
     "in_month",
     "max_duration_hours",
+    "unique_key",
 ]
 MappingKind = Literal["literal", "column", "null", "sum"]
 
@@ -31,6 +32,7 @@ RULE_KINDS: tuple[RuleKind, ...] = (
     "ts_order",
     "in_month",
     "max_duration_hours",
+    "unique_key",
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -310,7 +312,7 @@ SURROGATE_COLUMNS: tuple[CanonicalColumn, ...] = (
         (
             "Deterministic SHA-256 hex digest over '|' -delimited "
             + ", ".join(TRIP_KEY_COLUMNS)
-            + " added to accepted records."
+            + " added to accepted and quarantined records."
         ),
     ),
     CanonicalColumn(
@@ -477,6 +479,12 @@ RULES: tuple[Rule, ...] = (
         allowed_values=("HV0002", "HV0003", "HV0004", "HV0005"),
         description="HVFHV license code must be one of {'HV0002', 'HV0003', 'HV0004', 'HV0005'}.",
     ),
+    Rule(
+        rule_id="duplicate_trip_key",
+        kind="unique_key",
+        columns=TRIP_KEY_COLUMNS,
+        description="Only the first row per trip_key is accepted; later duplicates are quarantined.",
+    ),
 )
 
 
@@ -542,6 +550,8 @@ def _format_rule_params(rule: Rule) -> str:
         formatted = ", ".join(repr(v) for v in rule.allowed_values)
         null_note = " (NULL allowed)" if rule.allow_null else ""
         return f"`{{{formatted}}}`{null_note}"
+    if rule.kind == "unique_key":
+        return "`UNIQUE(trip_key)`"
     raise ValueError(f"Unsupported rule kind: {rule.kind}")
 
 
@@ -587,7 +597,7 @@ def render_data_dictionary() -> str:
             "| --- | --- | --- | --- | --- |",
             (
                 f"| `{SURROGATE_COLUMNS[0].name}` | `{SURROGATE_COLUMNS[0].spark_type}` | "
-                f"`{SURROGATE_COLUMNS[0].sensitivity}` | `curated` (accepted) | "
+                f"`{SURROGATE_COLUMNS[0].sensitivity}` | `curated` (accepted), `quarantine` (rejected) | "
                 f"{SURROGATE_COLUMNS[0].description} |"
             ),
             (

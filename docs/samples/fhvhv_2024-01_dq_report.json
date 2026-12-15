@@ -1,0 +1,24 @@
+{
+  "accept_rate": 1.0,
+  "accepted_rows": 19663734,
+  "input_rows": 19663930,
+  "month": 1,
+  "reconciled": true,
+  "rejected_rows": 196,
+  "rejections_by_rule": {
+    "do_location_id_range": 0,
+    "dropoff_after_pickup": 2,
+    "dropoff_ts_not_null": 0,
+    "duplicate_trip_key": 3,
+    "fare_amount_range": 191,
+    "fhvhv_vendor_code_in_set": 0,
+    "max_duration_24h": 0,
+    "pickup_in_month": 0,
+    "pickup_ts_not_null": 0,
+    "pu_location_id_range": 0,
+    "total_amount_non_negative": 0,
+    "trip_distance_mi_range": 0
+  },
+  "service": "fhvhv",
+  "year": 2024
+}

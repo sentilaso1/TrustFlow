@@ -18,7 +18,7 @@ from pyspark.sql.types import (
 )
 
 from contract.trip_contract import CANONICAL_COLUMN_NAMES, rules_for
-from glue.transform import ReconciliationError, normalize, reconcile, validate
+from glue.transform import ReconciliationError, compile_rule, normalize, reconcile, validate
 
 YELLOW_SCHEMA = StructType(
     [
@@ -223,7 +223,7 @@ def _build_fhvhv_suite_df(spark: SparkSession) -> tuple[DataFrame, dict[float, s
 
 def test_yellow_validation_rules_and_report(spark: SparkSession) -> None:
     raw_df, expected_bad = _build_yellow_suite_df(spark)
-    expected_rule_ids = {r.rule_id for r in rules_for("yellow")}
+    expected_rule_ids = {r.rule_id for r in rules_for("yellow") if r.kind != "unique_key"}
     assert set(expected_bad.values()) == expected_rule_ids
 
     norm_df = normalize(raw_df, "yellow")
@@ -232,7 +232,7 @@ def test_yellow_validation_rules_and_report(spark: SparkSession) -> None:
     result = validate(norm_df, "yellow", 2024, 1)
 
     assert result.accepted.columns == [*CANONICAL_COLUMN_NAMES, "trip_key", "pickup_date"]
-    assert result.rejected.columns == [*CANONICAL_COLUMN_NAMES, "rejection_rule"]
+    assert result.rejected.columns == [*CANONICAL_COLUMN_NAMES, "trip_key", "rejection_rule"]
 
     accepted_rows = result.accepted.collect()
     assert len(accepted_rows) == 1
@@ -242,7 +242,9 @@ def test_yellow_validation_rules_and_report(spark: SparkSession) -> None:
     assert len(clean["trip_key"]) == 64
     assert clean["pickup_date"] == date(2024, 1, 15)
 
-    actual_bad = {float(row["tip_amount"]): row["rejection_rule"] for row in result.rejected.collect()}
+    rejected_rows = result.rejected.collect()
+    assert all(row["trip_key"] and len(row["trip_key"]) == 64 for row in rejected_rows)
+    actual_bad = {float(row["tip_amount"]): row["rejection_rule"] for row in rejected_rows}
     assert actual_bad == expected_bad
 
     report = result.report
@@ -254,12 +256,14 @@ def test_yellow_validation_rules_and_report(spark: SparkSession) -> None:
     assert report["rejected_rows"] == 13
     assert report["accept_rate"] == round(1 / 14, 4)
     assert report["reconciled"] is True
-    assert report["rejections_by_rule"] == {r.rule_id: 1 for r in rules_for("yellow")}
+    assert report["rejections_by_rule"] == {
+        r.rule_id: (0 if r.kind == "unique_key" else 1) for r in rules_for("yellow")
+    }
 
 
 def test_fhvhv_validation_rules_and_report(spark: SparkSession) -> None:
     raw_df, expected_bad = _build_fhvhv_suite_df(spark)
-    expected_rule_ids = {r.rule_id for r in rules_for("fhvhv")}
+    expected_rule_ids = {r.rule_id for r in rules_for("fhvhv") if r.kind != "unique_key"}
     assert set(expected_bad.values()) == expected_rule_ids
 
     norm_df = normalize(raw_df, "fhvhv")
@@ -267,6 +271,9 @@ def test_fhvhv_validation_rules_and_report(spark: SparkSession) -> None:
     assert "driver_pay" not in norm_df.columns
 
     result = validate(norm_df, "fhvhv", 2024, 1)
+
+    assert result.accepted.columns == [*CANONICAL_COLUMN_NAMES, "trip_key", "pickup_date"]
+    assert result.rejected.columns == [*CANONICAL_COLUMN_NAMES, "trip_key", "rejection_rule"]
 
     accepted_rows = result.accepted.collect()
     assert len(accepted_rows) == 1
@@ -279,7 +286,9 @@ def test_fhvhv_validation_rules_and_report(spark: SparkSession) -> None:
     assert len(clean["trip_key"]) == 64
     assert clean["pickup_date"] == date(2024, 1, 15)
 
-    actual_bad = {float(row["tip_amount"]): row["rejection_rule"] for row in result.rejected.collect()}
+    rejected_rows = result.rejected.collect()
+    assert all(row["trip_key"] and len(row["trip_key"]) == 64 for row in rejected_rows)
+    actual_bad = {float(row["tip_amount"]): row["rejection_rule"] for row in rejected_rows}
     assert actual_bad == expected_bad
 
     report = result.report
@@ -289,7 +298,9 @@ def test_fhvhv_validation_rules_and_report(spark: SparkSession) -> None:
     assert report["rejected_rows"] == 11
     assert report["accept_rate"] == round(1 / 12, 4)
     assert report["reconciled"] is True
-    assert report["rejections_by_rule"] == {r.rule_id: 1 for r in rules_for("fhvhv")}
+    assert report["rejections_by_rule"] == {
+        r.rule_id: (0 if r.kind == "unique_key" else 1) for r in rules_for("fhvhv")
+    }
 
 
 def test_rejection_precedence_and_optional_nulls(spark: SparkSession) -> None:
@@ -360,3 +371,73 @@ def test_validate_idempotency_yields_identical_trip_keys(spark: SparkSession) ->
     assert len(first_keys) == 2
     assert first_keys == second_keys
     assert first.report == second.report
+
+
+@pytest.mark.parametrize(
+    ("service", "schema", "row_factory"),
+    [
+        ("yellow", YELLOW_SCHEMA, _yellow_row),
+        ("fhvhv", FHVHV_SCHEMA, _fhvhv_row),
+    ],
+)
+def test_identical_valid_rows_quarantine_duplicate_trip_key(
+    spark: SparkSession,
+    service: str,
+    schema: StructType,
+    row_factory: Any,
+) -> None:
+    df = spark.createDataFrame([row_factory(), row_factory()], schema=schema)
+    result = validate(df, service, 2024, 1)
+
+    assert result.accepted.columns == [*CANONICAL_COLUMN_NAMES, "trip_key", "pickup_date"]
+    assert result.rejected.columns == [*CANONICAL_COLUMN_NAMES, "trip_key", "rejection_rule"]
+
+    accepted_rows = result.accepted.collect()
+    rejected_rows = result.rejected.collect()
+    assert len(accepted_rows) == 1
+    assert len(rejected_rows) == 1
+
+    accepted_key = accepted_rows[0]["trip_key"]
+    assert len(accepted_key) == 64
+    assert rejected_rows[0]["trip_key"] == accepted_key
+    assert rejected_rows[0]["rejection_rule"] == "duplicate_trip_key"
+
+    reconcile(result.report)
+    assert result.report["input_rows"] == 2
+    assert result.report["accepted_rows"] == 1
+    assert result.report["rejected_rows"] == 1
+    assert result.report["accept_rate"] == 0.5
+    assert result.report["reconciled"] is True
+    assert result.report["rejections_by_rule"]["duplicate_trip_key"] == 1
+
+
+def test_duplicate_trip_key_deterministic_order_and_row_rule_precedence(spark: SparkSession) -> None:
+    rows = [
+        _yellow_row(tip_amount=5.0),
+        _yellow_row(tip_amount=0.0, passenger_count=99),
+        _yellow_row(tip_amount=1.0),
+    ]
+    df = spark.createDataFrame(rows, schema=YELLOW_SCHEMA)
+    result = validate(df, "yellow", 2024, 1)
+
+    accepted_rows = result.accepted.collect()
+    assert len(accepted_rows) == 1
+    assert float(accepted_rows[0]["tip_amount"]) == 1.0
+
+    rejected_by_tip = {
+        float(row["tip_amount"]): (row["rejection_rule"], row["trip_key"])
+        for row in result.rejected.collect()
+    }
+    assert rejected_by_tip[5.0] == ("duplicate_trip_key", accepted_rows[0]["trip_key"])
+    assert rejected_by_tip[0.0] == ("passenger_count_range", accepted_rows[0]["trip_key"])
+    assert result.report["accepted_rows"] == 1
+    assert result.report["rejected_rows"] == 2
+    assert result.report["reconciled"] is True
+
+
+def test_compile_rule_rejects_unique_key_rule() -> None:
+    unique_rules = [rule for rule in rules_for("yellow") if rule.kind == "unique_key"]
+    assert len(unique_rules) == 1
+    assert unique_rules[0].rule_id == "duplicate_trip_key"
+    with pytest.raises(ValueError, match="unique_key"):
+        compile_rule(unique_rules[0], year=2024, month=1)

@@ -32,7 +32,7 @@ Do not edit manually; regenerate with `python -m contract`.
 
 | Column | Spark SQL Type | Sensitivity | Zone | Description |
 | --- | --- | --- | --- | --- |
-| `trip_key` | `STRING` | `internal` | `curated` (accepted) | Deterministic SHA-256 hex digest over '|' -delimited service, pickup_ts, dropoff_ts, pu_location_id, do_location_id, vendor_code, fare_amount, total_amount added to accepted records. |
+| `trip_key` | `STRING` | `internal` | `curated` (accepted), `quarantine` (rejected) | Deterministic SHA-256 hex digest over '|' -delimited service, pickup_ts, dropoff_ts, pu_location_id, do_location_id, vendor_code, fare_amount, total_amount added to accepted and quarantined records. |
 | `pickup_date` | `DATE` | `internal` | `curated` (accepted) | Calendar date derived from pickup_ts used to partition curated Parquet output. |
 | `rejection_rule` | `STRING` | `public` | `quarantine` (rejected) | First failing rule_id in declared precedence order attached to quarantined records. |
 
@@ -122,3 +122,4 @@ The first failing rule determines `rejection_rule` for quarantined records.
 | 12 | `payment_type_in_set` | `in_set` | `payment_type` | `{0, 1, 2, 3, 4, 5, 6}` | `yellow` | Payment type must be one of {0, 1, 2, 3, 4, 5, 6} (yellow only). |
 | 13 | `yellow_vendor_code_in_set` | `in_set` | `vendor_code` | `{'1', '2', '6', '7'}` | `yellow` | Yellow vendor code must be one of {'1', '2', '6', '7'}. |
 | 14 | `fhvhv_vendor_code_in_set` | `in_set` | `vendor_code` | `{'HV0002', 'HV0003', 'HV0004', 'HV0005'}` | `fhvhv` | HVFHV license code must be one of {'HV0002', 'HV0003', 'HV0004', 'HV0005'}. |
+| 15 | `duplicate_trip_key` | `unique_key` | `service`, `pickup_ts`, `dropoff_ts`, `pu_location_id`, `do_location_id`, `vendor_code`, `fare_amount`, `total_amount` | `UNIQUE(trip_key)` | `yellow`, `fhvhv` | Only the first row per trip_key is accepted; later duplicates are quarantined. |

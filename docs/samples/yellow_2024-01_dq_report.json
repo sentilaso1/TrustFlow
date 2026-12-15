@@ -1,0 +1,26 @@
+{
+  "accept_rate": 0.987,
+  "accepted_rows": 2926133,
+  "input_rows": 2964624,
+  "month": 1,
+  "reconciled": true,
+  "rejected_rows": 38491,
+  "rejections_by_rule": {
+    "do_location_id_range": 0,
+    "dropoff_after_pickup": 870,
+    "dropoff_ts_not_null": 0,
+    "duplicate_trip_key": 0,
+    "fare_amount_range": 37442,
+    "max_duration_24h": 16,
+    "passenger_count_range": 0,
+    "payment_type_in_set": 0,
+    "pickup_in_month": 18,
+    "pickup_ts_not_null": 0,
+    "pu_location_id_range": 0,
+    "total_amount_non_negative": 120,
+    "trip_distance_mi_range": 25,
+    "yellow_vendor_code_in_set": 0
+  },
+  "service": "yellow",
+  "year": 2024
+}
