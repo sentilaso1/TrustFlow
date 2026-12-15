@@ -5,12 +5,16 @@ BIN    := $(if $(wildcard $(VENV)/Scripts),$(VENV)/Scripts,$(VENV)/bin)
 PYTHON ?= python
 PY     := $(if $(wildcard $(VENV)),$(BIN)/python,$(PYTHON))
 SPARK_DRIVER_MEMORY ?= 4g
+SERVICE   ?= yellow
+YEAR      ?= 2024
+MONTH     ?= 1
+LAKE_ROOT ?= data/lake
 
 .DEFAULT_GOAL := help
 
 .PHONY: help
 help: ## Show this help
-	@grep -E '^[a-z_-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-z_-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
 
 .PHONY: venv
 venv: ## Create .venv and install dev requirements
@@ -40,6 +44,14 @@ test-docker: ## Run lint, contract check, and pytest in Docker (Linux + Java 17)
 .PHONY: sample-docker
 sample-docker: ## Validate sample Parquet files in Docker and write DQ reports to docs/samples/
 	docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -e SPARK_DRIVER_MEMORY="$(SPARK_DRIVER_MEMORY)" -v "$(CURDIR):/src:rw" python:3.12-slim-bookworm bash -c 'apt-get update -qq && apt-get install -y -qq openjdk-17-jre-headless >/dev/null && cd /src && pip install -q pyspark==3.5.2 && python scripts/validate_sample.py --service yellow --year 2024 --month 1 --path data/sample/yellow_tripdata_2024-01.parquet --out docs/samples/ && python scripts/validate_sample.py --service fhvhv --year 2024 --month 1 --path data/sample/fhvhv_tripdata_2024-01.parquet --out docs/samples/'
+
+.PHONY: glue-artifacts
+glue-artifacts: ## Build deterministic Glue artifacts under dist/glue/
+	$(PY) scripts/build_glue_artifacts.py
+
+.PHONY: job-local
+job-local: ## Run Glue ETL job locally (SERVICE, YEAR, MONTH, LAKE_ROOT, optional RUN_ID)
+	SPARK_DRIVER_MEMORY="$(SPARK_DRIVER_MEMORY)" $(PY) scripts/run_job_local.py --service $(SERVICE) --year $(YEAR) --month $(MONTH) --lake-root $(LAKE_ROOT)$(if $(RUN_ID), --run-id $(RUN_ID),)
 
 .PHONY: fmt
 fmt: ## Format with ruff

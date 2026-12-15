@@ -85,6 +85,13 @@ data "aws_iam_policy_document" "deployer" {
   }
 
   statement {
+    sid       = "ProjectGlueJobs"
+    effect    = "Allow"
+    actions   = ["glue:*"]
+    resources = ["arn:${local.partition}:glue:${var.region}:${local.account_id}:job/${var.project}-*"]
+  }
+
+  statement {
     sid       = "AthenaWorkgroups"
     effect    = "Allow"
     actions   = ["athena:*"]

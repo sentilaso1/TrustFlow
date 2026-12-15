@@ -32,3 +32,18 @@ output "landing_check_log_group" {
   description = "CloudWatch log group of the landing-check Lambda."
   value       = aws_cloudwatch_log_group.landing_check.name
 }
+
+output "glue_job_name" {
+  description = "Name of the Glue validation job."
+  value       = aws_glue_job.validate.name
+}
+
+output "curated_table" {
+  description = "Glue table over the curated trips zone."
+  value       = aws_glue_catalog_table.curated_trips.name
+}
+
+output "quarantine_table" {
+  description = "Glue table over the quarantined trips zone."
+  value       = aws_glue_catalog_table.quarantine_trips.name
+}

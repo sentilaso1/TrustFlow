@@ -34,7 +34,7 @@ CloudWatch metrics/alarms + Grafana dashboards
 
 ## Status
 
-Phase 3 — ingest + Lambda landing check
+Phase 4 — Glue ETL job
 
 ### Cost guardrails
 

@@ -33,3 +33,21 @@ variable "landing_max_object_bytes" {
   type        = number
   default     = 2147483648
 }
+
+variable "glue_workers" {
+  description = "Number of G.1X workers for the Glue validation job (minimum 2)."
+  type        = number
+  default     = 2
+}
+
+variable "glue_timeout_minutes" {
+  description = "Glue validation job timeout in minutes."
+  type        = number
+  default     = 15
+}
+
+variable "glue_artifacts_dir" {
+  description = "Directory holding glue_entry.py and trustflow_lib.zip built by scripts/build_glue_artifacts.py. Null means <repo>/dist/glue."
+  type        = string
+  default     = null
+}

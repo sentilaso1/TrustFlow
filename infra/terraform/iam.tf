@@ -31,10 +31,14 @@ locals {
 
 data "aws_iam_policy_document" "glue_etl" {
   statement {
-    sid       = "ReadInputs"
-    effect    = "Allow"
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.lake.arn}/landing/*", "${aws_s3_bucket.lake.arn}/manifests/*"]
+    sid     = "ReadInputs"
+    effect  = "Allow"
+    actions = ["s3:GetObject"]
+    resources = [
+      "${aws_s3_bucket.lake.arn}/landing/*",
+      "${aws_s3_bucket.lake.arn}/manifests/*",
+      "${aws_s3_bucket.lake.arn}/artifacts/glue/*",
+    ]
   }
 
   # DeleteObject is required to overwrite a partition on re-run.
