@@ -52,3 +52,4 @@ dbt/dbt_packages/
 *.swp
 
 backend.hcl
+*.tfplan
