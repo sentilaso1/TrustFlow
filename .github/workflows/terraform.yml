@@ -18,6 +18,8 @@ defaults:
 
 env:
   TF_IN_AUTOMATION: "true"
+  # HCL list, e.g. ["ops@example.com"]; kept in a secret so no address is committed.
+  TF_VAR_alert_emails: ${{ secrets.TF_ALERT_EMAILS }}
 
 jobs:
   plan:
@@ -32,6 +34,12 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Glue artifacts
+        working-directory: .
+        run: python scripts/build_glue_artifacts.py
       - run: terraform fmt -check -recursive
       - run: >
           terraform init -input=false
@@ -56,6 +64,12 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build Glue artifacts
+        working-directory: .
+        run: python scripts/build_glue_artifacts.py
       - run: >
           terraform init -input=false
           -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
