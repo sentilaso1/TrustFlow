@@ -2,6 +2,10 @@
 
 data "aws_partition" "current" {}
 
+locals {
+  github_sub_prefix = coalesce(var.github_oidc_subject_prefix, "repo:${var.github_repo}")
+}
+
 resource "aws_iam_openid_connect_provider" "github" {
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
@@ -23,13 +27,14 @@ data "aws_iam_policy_document" "deployer_trust" {
       values   = ["sts.amazonaws.com"]
     }
 
-    # production environment = apply, pull_request = plan
+    # production environment = apply, pull_request = plan. The immutable subject
+    # (owner and repo IDs) means a renamed or re-created repo cannot assume the role.
     condition {
-      test     = "StringLike"
+      test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
       values = [
-        "repo:${var.github_repo}:environment:production",
-        "repo:${var.github_repo}:pull_request",
+        "${local.github_sub_prefix}:environment:production",
+        "${local.github_sub_prefix}:pull_request",
       ]
     }
   }

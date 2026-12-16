@@ -7,6 +7,12 @@ on:
       - ".github/workflows/terraform.yml"
   workflow_dispatch:
 
+# One Terraform run at a time: state locking would reject a second one anyway,
+# and queuing is clearer than a lock error.
+concurrency:
+  group: terraform-main-stack
+  cancel-in-progress: false
+
 permissions:
   id-token: write
   contents: read
