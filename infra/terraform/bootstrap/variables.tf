@@ -37,3 +37,14 @@ variable "github_repo" {
   type        = string
   default     = "sentilaso1/TrustFlow"
 }
+
+variable "github_oidc_subject_prefix" {
+  description = <<-EOT
+    Prefix of the OIDC `sub` claim GitHub issues for this repository. Repositories that
+    use GitHub's immutable subject format send `repo:<owner>@<owner_id>/<repo>@<repo_id>`;
+    read it with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`. Null falls
+    back to the legacy `repo:<owner>/<repo>` form.
+  EOT
+  type        = string
+  default     = "repo:sentilaso1@166209447/TrustFlow@1497702652"
+}
