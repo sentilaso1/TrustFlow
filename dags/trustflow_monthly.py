@@ -18,7 +18,6 @@ _DAGS_DIR = str(Path(__file__).resolve().parent)
 if _DAGS_DIR not in sys.path:
     sys.path.insert(0, _DAGS_DIR)
 
-from trustflow_common.dbt_runner import run_dbt  # noqa: E402
 from trustflow_common.paths import manifest_rel_path  # noqa: E402
 from trustflow_common.run_summary import (  # noqa: E402
     build_monthly_run_summary,
@@ -27,18 +26,20 @@ from trustflow_common.run_summary import (  # noqa: E402
 )
 from trustflow_common.targets import (  # noqa: E402
     ensure_repo_on_sys_path,
+    GLUE_WORKER_TYPE,
     get_glue_job_name,
     get_lake_bucket,
     get_local_lake_root,
-    get_pg_dsn,
     log_failure_callback,
     make_text_store,
-    postgres_reference_dims_ready,
     read_dq_report,
     reconcile_marts_counts,
+    resolve_glue_capacity,
     resolve_ops_backend,
+    resolve_run_dbt,
     resolve_services,
     resolve_year_month,
+    run_dbt_for_target,
     run_local_landing_check,
     run_local_spark_transform,
     run_warehouse_load,
@@ -64,7 +65,7 @@ DEFAULT_ARGS: dict[str, Any] = {
     schedule="@monthly",
     start_date=datetime(2024, 1, 1, tzinfo=timezone.utc),
     catchup=False,
-    max_active_runs=2,
+    max_active_runs=3,
     max_active_tasks=4,
     default_args=DEFAULT_ARGS,
     on_failure_callback=log_failure_callback,
@@ -98,6 +99,11 @@ DEFAULT_ARGS: dict[str, Any] = {
             type="boolean",
             description="Re-download or re-upload landing Parquet even when an object of matching size exists.",
         ),
+        "run_dbt": Param(
+            True,
+            type="boolean",
+            description="Run dbt build and marts reconciliation (set false to load only, e.g. during a backfill).",
+        ),
     },
     tags=["trustflow", "monthly"],
 )
@@ -125,6 +131,10 @@ def trustflow_monthly() -> None:
         services = resolve_services(raw_service)
         year, month = resolve_year_month(params, conf, fallback_dt)
         force_ingest = bool(conf.get("force_ingest", params.get("force_ingest", False)))
+        run_dbt_flag = resolve_run_dbt(conf.get("run_dbt", params.get("run_dbt")))
+        glue_capacity = resolve_glue_capacity(
+            services, conf.get("glue_workers"), conf.get("glue_timeout_minutes")
+        )
         dag_run_id = str(
             getattr(dag_run, "run_id", None)
             or context.get("run_id")
@@ -134,7 +144,9 @@ def trustflow_monthly() -> None:
         spec = {
             "dag_run_id": dag_run_id,
             "force_ingest": force_ingest,
+            "glue_capacity": glue_capacity,
             "month": month,
+            "run_dbt": run_dbt_flag,
             "services": services,
             "started_at": utc_now_iso(),
             "target": target,
@@ -187,6 +199,11 @@ def trustflow_monthly() -> None:
                     "--year": f"{int(spec['year']):04d}",
                     "--month": f"{int(spec['month']):02d}",
                     "--lake_bucket": lake_bucket,
+                },
+                "run_job_kwargs": {
+                    "WorkerType": GLUE_WORKER_TYPE,
+                    "NumberOfWorkers": int(spec["glue_capacity"][str(svc)]["workers"]),
+                    "Timeout": int(spec["glue_capacity"][str(svc)]["timeout_minutes"]),
                 },
             }
             for svc in spec["services"]
@@ -275,6 +292,7 @@ def trustflow_monthly() -> None:
         task_id="load",
         execution_timeout=timedelta(minutes=30),
         trigger_rule="none_failed_min_one_success",
+        max_active_tis_per_dag=1,
     )
     def load(spec: Mapping[str, Any], service: str) -> dict[str, Any]:
         t0 = time.monotonic()
@@ -294,35 +312,18 @@ def trustflow_monthly() -> None:
         task_id="dbt_build",
         execution_timeout=timedelta(minutes=30),
         outlets=[FCT_TRIPS_ASSET],
+        max_active_tis_per_dag=1,
     )
     def dbt_build(spec: Mapping[str, Any]) -> dict[str, Any]:
+        if not spec.get("run_dbt", True):
+            logger.info("run_dbt=false; skipping dbt build for %s.", spec["dag_run_id"])
+            return {
+                "dbt_target": "postgres" if str(spec["target"]) == "local" else "redshift",
+                "duration_seconds": 0.0,
+                "skipped": True,
+            }
         t0 = time.monotonic()
-        target = str(spec["target"])
-        if target == "local":
-            dbt_target = "postgres"
-            if not postgres_reference_dims_ready(get_pg_dsn()):
-                logger.info(
-                    "Reference dimensions not found in PostgreSQL; initializing seeds, zone snapshot, and static dims."
-                )
-                run_dbt(["seed"], target=dbt_target, log=logger)
-                run_dbt(["snapshot"], target=dbt_target, log=logger)
-                run_dbt(
-                    [
-                        "build",
-                        "-s",
-                        "stg_zones",
-                        "dim_zone",
-                        "dim_vendor",
-                        "dim_payment_type",
-                        "dim_date",
-                    ],
-                    target=dbt_target,
-                    log=logger,
-                )
-            run_dbt(["build", "-s", "stg_trips", "fct_trips+"], target=dbt_target, log=logger)
-        else:
-            dbt_target = "redshift"
-            run_dbt(["build"], target=dbt_target, log=logger)
+        dbt_target = run_dbt_for_target(str(spec["target"]), log=logger)
 
         return {
             "dbt_target": dbt_target,
@@ -331,6 +332,9 @@ def trustflow_monthly() -> None:
 
     @task(task_id="reconcile_marts", execution_timeout=timedelta(minutes=10))
     def reconcile_marts(spec: Mapping[str, Any]) -> dict[str, Any]:
+        if not spec.get("run_dbt", True):
+            logger.info("run_dbt=false; skipping marts reconciliation for %s.", spec["dag_run_id"])
+            return {"duration_seconds": 0.0, "per_service": {}, "skipped": True}
         t0 = time.monotonic()
         per_service = reconcile_marts_counts(
             target=str(spec["target"]),
@@ -360,6 +364,7 @@ def trustflow_monthly() -> None:
         ingest_by_service = {str(item["service"]): item for item in ingest_results}
         load_by_service = {str(item["service"]): item for item in load_results}
         reconcile_by_service = dict(reconcile_result.get("per_service") or {})
+        dbt_skipped = bool(dbt_result.get("skipped") or reconcile_result.get("skipped"))
 
         stage_timings = {
             "ingest_seconds": sum(float(item.get("duration_seconds", 0.0)) for item in ingest_results),
@@ -383,6 +388,7 @@ def trustflow_monthly() -> None:
             load_by_service=load_by_service,
             reconcile_by_service=reconcile_by_service,
             stage_timings_seconds=stage_timings,
+            dbt_skipped=dbt_skipped,
         )
         rel_path, _ = write_monthly_run_summary(make_text_store(target), summary, log=logger)
         try:
@@ -437,6 +443,7 @@ def trustflow_monthly() -> None:
         wait_for_completion=True,
         deferrable=True,
         verbose=False,
+        retries=0,  # a timed-out Glue run is billed; never rerun it automatically
         execution_timeout=timedelta(minutes=45),
     ).expand_kwargs(aws_glue_kwargs)
 

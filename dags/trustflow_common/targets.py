@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .dbt_runner import run_dbt
 from .paths import (
     DEFAULT_LOCAL_LAKE_ROOT,
     LocalTextStore,
@@ -29,6 +30,14 @@ MIN_YEAR = 2009
 MAX_YEAR = 2100
 DEFAULT_SPARK_DRIVER_MEMORY = "3g"
 DEFAULT_GLUE_JOB_NAME = "trustflow-validate"
+GLUE_WORKER_TYPE = "G.1X"
+# Per-service Glue capacity defaults: fhvhv months are ~6x larger than yellow months.
+DEFAULT_GLUE_CAPACITY: dict[str, dict[str, int]] = {
+    "yellow": {"workers": 2, "timeout_minutes": 15},
+    "fhvhv": {"workers": 6, "timeout_minutes": 20},
+}
+GLUE_WORKERS_RANGE = (2, 10)
+GLUE_TIMEOUT_MINUTES_RANGE = (5, 30)
 _REDSHIFT_POLL_INTERVAL_SECONDS = 1.0
 _REDSHIFT_POLL_TIMEOUT_SECONDS = 300.0
 
@@ -87,6 +96,58 @@ def service_selector_token(services: Sequence[str]) -> str:
     if len(normalized) == len(SUPPORTED_SERVICES):
         return "both"
     return normalized[0]
+
+
+def _validate_glue_overrides(
+    raw: Any,
+    *,
+    key: str,
+    bounds: tuple[int, int],
+) -> dict[str, int]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"Parameter {key!r} must be a mapping of service -> integer, got {raw!r}.")
+    unknown = sorted(str(k) for k in raw if str(k) not in SUPPORTED_SERVICES)
+    if unknown:
+        raise ValueError(f"Unknown service keys {unknown} in {key!r}; expected a subset of {SUPPORTED_SERVICES}.")
+    low, high = bounds
+    cleaned: dict[str, int] = {}
+    for svc, value in raw.items():
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"{key}[{svc!r}] must be an integer, got {value!r}.")
+        if not (low <= value <= high):
+            raise ValueError(f"{key}[{svc!r}]={value} is out of range; expected {low}..{high}.")
+        cleaned[str(svc)] = value
+    return cleaned
+
+
+def resolve_glue_capacity(
+    services: Sequence[str],
+    raw_workers: Any = None,
+    raw_timeouts: Any = None,
+) -> dict[str, dict[str, int]]:
+    """Resolve per-service Glue workers/timeout (defaults plus validated run-conf overrides)."""
+    workers = _validate_glue_overrides(raw_workers, key="glue_workers", bounds=GLUE_WORKERS_RANGE)
+    timeouts = _validate_glue_overrides(
+        raw_timeouts, key="glue_timeout_minutes", bounds=GLUE_TIMEOUT_MINUTES_RANGE
+    )
+    return {
+        str(svc): {
+            "workers": workers.get(str(svc), DEFAULT_GLUE_CAPACITY[str(svc)]["workers"]),
+            "timeout_minutes": timeouts.get(str(svc), DEFAULT_GLUE_CAPACITY[str(svc)]["timeout_minutes"]),
+        }
+        for svc in services
+    }
+
+
+def resolve_run_dbt(raw: Any) -> bool:
+    """Validate the optional run-conf 'run_dbt' flag (default True)."""
+    if raw is None:
+        return True
+    if not isinstance(raw, bool):
+        raise ValueError(f"Parameter 'run_dbt' must be a boolean, got {raw!r}.")
+    return raw
 
 
 def resolve_year_month(
@@ -425,6 +486,40 @@ def postgres_reference_dims_ready(dsn: str) -> bool:
             if row is None or row[0] is None:
                 return False
     return True
+
+
+def run_dbt_for_target(
+    target: str,
+    *,
+    full: bool = False,
+    log: logging.Logger | None = None,
+) -> str:
+    """Run dbt build for an execution target and return the dbt target name.
+
+    AWS runs a full ``dbt build`` on Redshift. Local bootstraps seeds, the zone snapshot and
+    static dimensions on PostgreSQL when missing, then builds either everything (``full``) or
+    just the trip models and their descendants.
+    """
+    active_log = log if log is not None else logger
+    if validate_target(target) == "aws":
+        run_dbt(["build"], target="redshift", log=active_log)
+        return "redshift"
+
+    dbt_target = "postgres"
+    if not postgres_reference_dims_ready(get_pg_dsn()):
+        active_log.info(
+            "Reference dimensions not found in PostgreSQL; initializing seeds, zone snapshot, and static dims."
+        )
+        run_dbt(["seed"], target=dbt_target, log=active_log)
+        run_dbt(["snapshot"], target=dbt_target, log=active_log)
+        run_dbt(
+            ["build", "-s", "stg_zones", "dim_zone", "dim_vendor", "dim_payment_type", "dim_date"],
+            target=dbt_target,
+            log=active_log,
+        )
+    selection = ["build"] if full else ["build", "-s", "stg_trips", "fct_trips+"]
+    run_dbt(selection, target=dbt_target, log=active_log)
+    return dbt_target
 
 
 def _reconcile_marts_postgres(

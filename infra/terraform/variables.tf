@@ -97,6 +97,28 @@ variable "redshift_daily_rpu_hours_limit" {
   }
 }
 
+variable "redshift_publicly_accessible" {
+  description = "Expose the Redshift Serverless endpoint publicly so dbt can connect on port 5439. Requires redshift_allowed_cidrs."
+  type        = bool
+  default     = false
+}
+
+variable "redshift_allowed_cidrs" {
+  description = "CIDR blocks allowed to reach the Redshift endpoint on tcp/5439 when redshift_publicly_accessible is true."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for cidr in var.redshift_allowed_cidrs : !contains(["0.0.0.0/0", "::/0"], trimspace(cidr))])
+    error_message = "redshift_allowed_cidrs must not contain 0.0.0.0/0 or ::/0; list specific client CIDRs instead."
+  }
+
+  validation {
+    condition     = alltrue([for cidr in var.redshift_allowed_cidrs : can(cidrhost(cidr, 0))])
+    error_message = "Every entry in redshift_allowed_cidrs must be a valid CIDR block."
+  }
+}
+
 variable "alert_emails" {
   description = "Email addresses subscribed to the alerts SNS topic (each must confirm the subscription)."
   type        = list(string)

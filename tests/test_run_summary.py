@@ -29,6 +29,8 @@ from trustflow_common.run_summary import (  # noqa: E402
 )
 from trustflow_common.targets import (  # noqa: E402
     log_failure_callback,
+    resolve_glue_capacity,
+    resolve_run_dbt,
     resolve_services,
     resolve_year_month,
     service_selector_token,
@@ -204,3 +206,105 @@ def test_run_dbt_streams_output_and_raises_on_nonzero_exit(tmp_path: Path) -> No
             profiles_dir=tmp_path,
             dbt_bin=str(wrapper),
         )
+
+
+def test_resolve_glue_capacity_defaults_and_overrides() -> None:
+    assert resolve_glue_capacity(["yellow", "fhvhv"]) == {
+        "yellow": {"workers": 2, "timeout_minutes": 15},
+        "fhvhv": {"workers": 6, "timeout_minutes": 20},
+    }
+    assert resolve_glue_capacity(["fhvhv"], {"fhvhv": 10}, {"fhvhv": 30}) == {
+        "fhvhv": {"workers": 10, "timeout_minutes": 30},
+    }
+    assert resolve_glue_capacity(["yellow"], {"yellow": 4})["yellow"] == {
+        "workers": 4,
+        "timeout_minutes": 15,
+    }
+
+
+@pytest.mark.parametrize(
+    ("workers", "timeouts"),
+    [
+        ({"yellow": 1}, None),
+        ({"yellow": 11}, None),
+        ({"yellow": "4"}, None),
+        ({"yellow": True}, None),
+        ({"green": 4}, None),
+        (None, {"yellow": 4}),
+        (None, {"fhvhv": 31}),
+        (None, {"bogus": 10}),
+        ([2, 3], None),
+    ],
+)
+def test_resolve_glue_capacity_rejects_bad_values(workers: object, timeouts: object) -> None:
+    with pytest.raises(ValueError):
+        resolve_glue_capacity(["yellow", "fhvhv"], workers, timeouts)
+
+
+def test_resolve_run_dbt() -> None:
+    assert resolve_run_dbt(None) is True
+    assert resolve_run_dbt(False) is False
+    with pytest.raises(ValueError):
+        resolve_run_dbt("false")
+
+
+def test_monthly_summary_with_dbt_skipped_is_not_reconciled() -> None:
+    summary = build_monthly_run_summary(
+        dag_run_id="backfill_2024_01",
+        target="aws",
+        year=2024,
+        month=1,
+        started_at="2026-12-16T10:00:00Z",
+        finished_at="2026-12-16T10:05:00Z",
+        services=["yellow"],
+        dq_reports={"yellow": {"input_rows": 100, "accepted_rows": 90, "rejected_rows": 10}},
+        load_by_service={"yellow": {"rows_loaded": 90}},
+        dbt_skipped=True,
+    )
+    assert summary["dbt_skipped"] is True
+    assert summary["reconciled"] is False
+    assert summary["per_service"]["yellow"]["reconciled"] is False
+    assert summary["per_service"]["yellow"]["rows_loaded"] == 90
+    assert summary["totals"]["fct_trips_rows"] == 0
+
+    normal = build_monthly_run_summary(
+        dag_run_id="x",
+        target="aws",
+        year=2024,
+        month=1,
+        started_at="2026-12-16T10:00:00Z",
+        finished_at="2026-12-16T10:05:00Z",
+        services=["yellow"],
+        dq_reports={"yellow": {"input_rows": 100, "accepted_rows": 90, "rejected_rows": 10}},
+    )
+    assert normal["dbt_skipped"] is False
+    assert normal["reconciled"] is True
+
+
+def test_backfill_summary_optional_stage_fields() -> None:
+    base = dict(
+        dag_run_id="b",
+        target="aws",
+        year=2024,
+        months=[1, 2],
+        services=["yellow"],
+        started_at="2026-12-16T12:00:00Z",
+        finished_at="2026-12-16T13:00:00Z",
+    )
+    legacy = build_backfill_summary(**base)
+    assert "stage_timings_seconds" not in legacy
+    assert "total_rows_reconciled" not in legacy
+
+    full = build_backfill_summary(
+        **base,
+        max_active_months=3,
+        stage_timings_seconds={"months_seconds": 2400, "dbt_seconds": 900, "reconcile_seconds": 30},
+        total_rows_reconciled=123,
+    )
+    assert full["max_active_months"] == 3
+    assert full["stage_timings_seconds"] == {
+        "months_seconds": 2400.0,
+        "dbt_seconds": 900.0,
+        "reconcile_seconds": 30.0,
+    }
+    assert full["total_rows_reconciled"] == 123

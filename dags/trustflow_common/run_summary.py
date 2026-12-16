@@ -53,8 +53,13 @@ def build_monthly_run_summary(
     load_by_service: Mapping[str, Mapping[str, Any]] | None = None,
     reconcile_by_service: Mapping[str, Mapping[str, Any]] | None = None,
     stage_timings_seconds: Mapping[str, float] | None = None,
+    dbt_skipped: bool = False,
 ) -> dict[str, Any]:
-    """Assemble a structured monthly run summary covering timings, row counts, and accept rates."""
+    """Assemble a structured monthly run summary covering timings, row counts, and accept rates.
+
+    With ``dbt_skipped`` the run is loaded but not modelled: marts are not reconciled and
+    ``fct_trips_rows`` is reported as 0 until a later dbt build runs.
+    """
     if not (1 <= int(month) <= 12):
         raise ValueError(f"Invalid month {month!r}; expected integer in 1..12.")
     if not services:
@@ -95,9 +100,13 @@ def build_monthly_run_summary(
         rec = reconcile_map.get(svc, {})
 
         rows_loaded = int(rec.get("audit_rows_loaded", ld.get("rows_loaded", accepted_rows)))
-        fct_rows = int(rec.get("fct_trips_rows", rows_loaded))
         ingest_bytes = int(ing.get("bytes", 0))
-        svc_reconciled = bool(rec.get("reconciled", rows_loaded == fct_rows == accepted_rows))
+        if dbt_skipped:
+            fct_rows = 0
+            svc_reconciled = False
+        else:
+            fct_rows = int(rec.get("fct_trips_rows", rows_loaded))
+            svc_reconciled = bool(rec.get("reconciled", rows_loaded == fct_rows == accepted_rows))
         all_reconciled = all_reconciled and svc_reconciled
 
         per_service[svc] = {
@@ -127,6 +136,7 @@ def build_monthly_run_summary(
     return {
         "dag_id": "trustflow_monthly",
         "dag_run_id": str(dag_run_id),
+        "dbt_skipped": bool(dbt_skipped),
         "duration_seconds": total_duration,
         "finished_at": end_iso,
         "month": int(month),
@@ -178,6 +188,8 @@ def build_backfill_summary(
     started_at: str,
     finished_at: str | None = None,
     max_active_months: int = 2,
+    stage_timings_seconds: Mapping[str, float] | None = None,
+    total_rows_reconciled: int | None = None,
 ) -> dict[str, Any]:
     """Assemble a structured wall-clock duration summary for a multi-month backfill run."""
     if not months:
@@ -190,7 +202,7 @@ def build_backfill_summary(
     end_iso = finished_at if finished_at is not None else utc_now_iso()
     duration_seconds = elapsed_seconds_between(started_at, end_iso)
 
-    return {
+    summary: dict[str, Any] = {
         "dag_id": "trustflow_backfill_2024",
         "dag_run_id": str(dag_run_id),
         "duration_seconds": duration_seconds,
@@ -204,6 +216,13 @@ def build_backfill_summary(
         "target": str(target),
         "year": int(year),
     }
+    if stage_timings_seconds is not None:
+        summary["stage_timings_seconds"] = {
+            str(k): round(float(v), 4) for k, v in stage_timings_seconds.items()
+        }
+    if total_rows_reconciled is not None:
+        summary["total_rows_reconciled"] = int(total_rows_reconciled)
+    return summary
 
 
 def write_backfill_summary(

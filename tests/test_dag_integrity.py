@@ -148,7 +148,7 @@ def test_trustflow_monthly_dag_configuration_tasks_and_asset_outlet() -> None:
     dag = dag_bag.dags["trustflow_monthly"]
     assert set(dag.task_ids) == EXPECTED_MONTHLY_TASKS
     assert dag.catchup is False
-    assert dag.max_active_runs == 2
+    assert dag.max_active_runs == 3
     assert dag.max_active_tasks == 4
     assert dag.default_args["retries"] >= 2
 
@@ -156,9 +156,12 @@ def test_trustflow_monthly_dag_configuration_tasks_and_asset_outlet() -> None:
         retries = getattr(task_obj, "retries", None)
         if retries is None and hasattr(task_obj, "partial_kwargs"):
             retries = task_obj.partial_kwargs.get("retries")
-        assert retries is not None and int(retries) >= 2, (
-            f"Task {task_obj.task_id!r} has retries={retries!r}, expected >= 2."
+        expected_min = 0 if task_obj.task_id == "transform_glue" else 2
+        assert retries is not None and int(retries) >= expected_min, (
+            f"Task {task_obj.task_id!r} has retries={retries!r}, expected >= {expected_min}."
         )
+        if task_obj.task_id == "transform_glue":
+            assert int(retries) == 0, "Glue runs are billed; transform_glue must not retry."
 
     dbt_task = dag.get_task("dbt_build")
     outlet_uris = {getattr(outlet, "uri", None) or getattr(outlet, "name", None) for outlet in dbt_task.outlets}
@@ -192,5 +195,74 @@ def test_reference_and_backfill_dags_structure() -> None:
         "prepare_backfill",
         "build_trigger_kwargs",
         "trigger_monthly",
+        "dbt_build_all",
+        "reconcile_all",
         "record_backfill_summary",
     }
+    assert backfill_dag.get_task("trigger_monthly").downstream_task_ids == {"dbt_build_all"}
+    assert backfill_dag.get_task("dbt_build_all").downstream_task_ids == {"reconcile_all"}
+    assert backfill_dag.get_task("reconcile_all").downstream_task_ids == {"record_backfill_summary"}
+    assert backfill_dag.get_task("trigger_monthly").retries == 0
+    assert backfill_dag.get_task("trigger_monthly").max_active_tis_per_dag == 3
+    assert backfill_dag.get_task("dbt_build_all").retries == 0
+
+
+def _task_attr(task_obj: Any, name: str) -> Any:
+    value = getattr(task_obj, name, None)
+    if value is None and hasattr(task_obj, "partial_kwargs"):
+        value = task_obj.partial_kwargs.get(name)
+    return value
+
+
+def test_monthly_cost_and_concurrency_guards() -> None:
+    dag = _load_dagbag().dags["trustflow_monthly"]
+    assert int(_task_attr(dag.get_task("transform_glue"), "retries")) == 0
+    for task_id in ("load", "dbt_build"):
+        assert int(_task_attr(dag.get_task(task_id), "max_active_tis_per_dag")) == 1
+    assert "run_dbt" in dag.params
+
+
+def test_resolve_aws_glue_kwargs_sets_per_service_capacity(monkeypatch: pytest.MonkeyPatch) -> None:
+    from airflow.sdk import Variable
+
+    monkeypatch.setattr(Variable, "get", lambda *a, **k: None)
+    monkeypatch.setenv("DATA_LAKE_BUCKET", "lake-bucket")
+    callable_ = _load_dagbag().dags["trustflow_monthly"].get_task("resolve_aws_glue_kwargs").python_callable
+
+    default_spec = {
+        "target": "aws",
+        "services": ["yellow", "fhvhv"],
+        "year": 2024,
+        "month": 1,
+        "glue_capacity": {
+            "yellow": {"workers": 2, "timeout_minutes": 15},
+            "fhvhv": {"workers": 6, "timeout_minutes": 20},
+        },
+    }
+    yellow, fhvhv = callable_(default_spec)
+    assert yellow["run_job_kwargs"] == {"WorkerType": "G.1X", "NumberOfWorkers": 2, "Timeout": 15}
+    assert fhvhv["run_job_kwargs"] == {"WorkerType": "G.1X", "NumberOfWorkers": 6, "Timeout": 20}
+    assert fhvhv["script_args"]["--service"] == "fhvhv"
+
+
+def test_backfill_trigger_conf_disables_dbt_and_passes_glue_overrides() -> None:
+    sys.path.insert(0, str(DAGS_DIR))
+    from trustflow_backfill_2024 import build_trigger_kwargs_list
+
+    meta = {
+        "months": [1, 2],
+        "services": ["yellow", "fhvhv"],
+        "target": "aws",
+        "ts_slug": "20261216T120000Z",
+        "glue_overrides": {"glue_workers": {"fhvhv": 8}, "glue_timeout_minutes": {"fhvhv": 25}},
+    }
+    kwargs = build_trigger_kwargs_list(meta)
+    assert [k["conf"]["month"] for k in kwargs] == [1, 2]
+    for item in kwargs:
+        assert item["conf"]["run_dbt"] is False
+        assert item["conf"]["glue_workers"] == {"fhvhv": 8}
+        assert item["conf"]["glue_timeout_minutes"] == {"fhvhv": 25}
+
+    plain = build_trigger_kwargs_list({**meta, "glue_overrides": {}})
+    assert "glue_workers" not in plain[0]["conf"]
+    assert plain[0]["conf"]["run_dbt"] is False

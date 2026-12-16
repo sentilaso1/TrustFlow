@@ -63,7 +63,8 @@ resource "aws_glue_job" "validate" {
   max_retries     = 0
 
   execution_property {
-    max_concurrent_runs = 2
+    # Backfill runs up to 3 months x 2 services at once.
+    max_concurrent_runs = 6
   }
 
   command {
