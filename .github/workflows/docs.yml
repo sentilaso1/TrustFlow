@@ -1,0 +1,88 @@
+name: docs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dbt/**"
+      - "loader/**"
+      - "scripts/make_dbt_fixture.py"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: trustflow
+          POSTGRES_DB: trustflow
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U trustflow -d trustflow"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: trustflow
+      POSTGRES_PASSWORD: trust
+      POSTGRES_DB: trustflow
+      PG_DSN: postgresql://trustflow@localhost:5432/trustflow
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt -r dbt/requirements.txt
+
+      # Build a small warehouse from the synthetic fixture so the docs carry real
+      # relation and column metadata.
+      - run: python scripts/make_dbt_fixture.py --lake-root /tmp/lake
+      - run: python -m loader --backend postgres --service yellow --year 2024 --month 1 --lake-root /tmp/lake
+      - run: python -m loader --backend postgres --service fhvhv --year 2024 --month 1 --lake-root /tmp/lake
+      - run: python -m loader --backend postgres --dataset fhv_bases --lake-root /tmp/lake
+
+      - name: build models and generate the static docs
+        working-directory: dbt
+        run: |
+          dbt seed --target postgres --profiles-dir .
+          dbt snapshot --target postgres --profiles-dir .
+          dbt build --target postgres --profiles-dir .
+          dbt docs generate --static --target postgres --profiles-dir .
+
+      - name: assemble site
+        run: |
+          mkdir -p _site
+          cp dbt/target/static_index.html _site/index.html
+          touch _site/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -38,7 +38,10 @@ models:
           - not_null
 
   - name: dim_date
-    description: "Calendar date dimension covering 2015-01-01 through 2030-12-31 built without dialect-specific series generators."
+    description: >-
+      Calendar date dimension. Grain: one row per day from 2015-01-01 through 2030-12-31, built
+      without dialect-specific series generators so it runs on PostgreSQL and Redshift. Primary key
+      date_day; fct_trips, fct_base_monthly_activity and mart_daily_zone_trips join to it.
     columns:
       - name: date_day
         description: "Calendar date primary key."
@@ -71,7 +74,9 @@ models:
           - not_null
 
   - name: dim_vendor
-    description: "Vendor dimension mapping (service, vendor_code) pairs to TLC technology providers and HVFHV operators."
+    description: >-
+      Vendor dimension. Grain: one row per (service, vendor_code), mapping TPEP vendor IDs and HVFHV
+      license codes to company names. Primary key vendor_sk; referenced by fct_trips.vendor_sk.
     columns:
       - name: vendor_sk
         description: "Surrogate primary key hashed from service and vendor_code."
@@ -94,7 +99,9 @@ models:
           - not_null
 
   - name: dim_payment_type
-    description: "Payment type dimension derived from the TLC yellow trip data dictionary."
+    description: >-
+      Payment type dimension. Grain: one row per numeric TLC payment type code from the yellow trip
+      data dictionary. Primary key payment_type; fct_trips.payment_type is NULL for fhvhv trips.
     columns:
       - name: payment_type
         description: "Numeric payment type primary key (0..6)."
@@ -108,8 +115,11 @@ models:
 
   - name: fct_trips
     description: >-
-      Incremental trip fact table using delete+insert on (service, source_year, source_month)
-      for idempotent monthly reloads, joined as-of pickup_ts against SCD2 dim_zone.
+      Trip fact table. Grain: one row per accepted trip (trip_key). Incremental with a delete+insert
+      strategy on (service, source_year, source_month): a month is only rebuilt when staging holds a
+      newer loaded_at than the table, so reloading a month is idempotent. Pickup and dropoff zones
+      are resolved as-of pickup_ts against the SCD2 dim_zone using the half-open interval
+      [valid_from, valid_to), so each trip points at the zone version that was valid when it happened.
     columns:
       - name: trip_key
         description: "Deterministic SHA-256 primary key per accepted trip."
@@ -196,7 +206,10 @@ models:
           - not_null
 
   - name: mart_daily_zone_trips
-    description: "Daily pickup-zone analytics summary of trip volume, revenue, average fare, and average duration by service."
+    description: >-
+      Analytics mart. Grain: one row per (pickup_date, service, pickup borough, pickup zone name).
+      Aggregates fct_trips joined to dim_zone into trip volume, revenue, average fare and average
+      duration. Zone attributes are taken from the zone version in force at pickup time.
     columns:
       - name: daily_zone_sk
         description: "Surrogate primary key over (pickup_date, service, pu_borough, pu_zone_name)."
@@ -278,8 +291,10 @@ models:
 
   - name: fct_base_monthly_activity
     description: >-
-      Fact table at grain base x filing month with dispatched trips, shared trips and vehicles,
-      joined as-of to the dim_base version in force for that month.
+      Fact table. Grain: one row per base per filing month, with dispatched trips, shared trips and
+      vehicles. Each row is joined as-of to the dim_base version in force for its month_start using
+      the half-open interval [valid_from, valid_to), so a rename shows up on the right side of the
+      change.
     columns:
       - name: base_sk
         description: "Foreign key to dim_base.base_sk (version valid for month_start)."
@@ -318,7 +333,8 @@ models:
 
   - name: mart_base_name_history
     description: >-
-      One row per base that changed its name or DBA: previous and current names and the month the
+      Analytics mart. Grain: one row per base that has changed its name or DBA (more than one
+      dim_base version). Shows the previous and current names and the filing month in which the
       current version took effect.
     columns:
       - name: base_license_number

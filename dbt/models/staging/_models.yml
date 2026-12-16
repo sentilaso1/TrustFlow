@@ -3,8 +3,9 @@ version: 2
 models:
   - name: stg_trips
     description: >-
-      Explicitly typed view over raw.trips preserving canonical column names and adding
-      trip_duration_minutes derived from pickup_ts and dropoff_ts.
+      Explicitly typed view over raw.trips. Grain: one row per accepted trip (trip_key). Casts every
+      column to a portable type, keeps the canonical column names and adds trip_duration_minutes
+      derived from pickup_ts and dropoff_ts. Feeds fct_trips.
     columns:
       - name: trip_key
         description: "Primary key carried from raw.trips."
@@ -37,6 +38,18 @@ models:
         description: "Dropoff TLC Taxi Zone ID."
         data_tests:
           - not_null
+      - name: trip_distance_mi
+        description: "Trip distance in miles as reported by the source."
+      - name: fare_amount
+        description: "Base metered or passenger fare in USD."
+      - name: tip_amount
+        description: "Recorded tip amount in USD."
+      - name: total_amount
+        description: "Total passenger charge in USD."
+      - name: passenger_count
+        description: "Reported passenger count for yellow trips; NULL for fhvhv."
+      - name: payment_type
+        description: "Numeric TLC payment type code for yellow trips (joins to dim_payment_type); NULL for fhvhv."
       - name: trip_duration_minutes
         description: "Elapsed trip duration in minutes ((dropoff_ts - pickup_ts) in seconds / 60.0)."
         data_tests:
@@ -63,7 +76,10 @@ models:
           - not_null
 
   - name: stg_zones
-    description: "Typed staging view over zone_snapshot exposing dbt_valid_from and dbt_valid_to."
+    description: >-
+      Typed staging view over the zone_snapshot SCD2 snapshot. Grain: one row per taxi zone version
+      (location_id, dbt_valid_from). Exposes the raw dbt_valid_from / dbt_valid_to capture timestamps;
+      dim_zone turns them into the backdated, open-ended validity interval used by fct_trips.
     columns:
       - name: dbt_scd_id
         description: "Unique snapshot record identifier."
@@ -74,6 +90,12 @@ models:
         description: "TLC Taxi Zone identifier."
         data_tests:
           - not_null
+      - name: borough
+        description: "NYC borough or region name in this zone version."
+      - name: zone_name
+        description: "Taxi zone neighborhood name in this zone version."
+      - name: service_zone
+        description: "TLC service zone classification in this zone version."
       - name: dbt_valid_from
         description: "Snapshot validity start timestamp."
         data_tests:
@@ -83,15 +105,34 @@ models:
 
   - name: stg_fhv_base_monthly
     description: >-
-      Typed view over raw.fhv_base_monthly: trims base_license_number, base_name and dba, turns an
-      empty dba into NULL, and derives month_start (first day of the filing month) portably from
-      report_year and report_month.
+      Typed view over raw.fhv_base_monthly. Grain: one row per base per filing month. Trims
+      base_license_number, base_name and dba, turns an empty name or dba into NULL, and derives
+      month_start (first day of the filing month) portably from report_year and report_month.
+      Feeds dim_base, fct_base_monthly_activity and mart_base_name_history.
     columns:
       - name: base_license_number
         description: "TLC base license number (natural key with month_start)."
         data_tests:
           - not_null
+      - name: base_name
+        description: "Registered base name as filed in that month (trimmed; NULL when blank)."
+      - name: dba
+        description: "Doing-business-as name as filed in that month (trimmed; NULL when blank)."
+      - name: report_year
+        description: "Filing year."
+      - name: report_month
+        description: "Filing month (1..12)."
       - name: month_start
         description: "First calendar day of the filing month."
         data_tests:
           - not_null
+      - name: total_dispatched_trips
+        description: "Trips dispatched by the base in the month."
+      - name: total_dispatched_shared_trips
+        description: "Shared trips dispatched by the base in the month."
+      - name: unique_dispatched_vehicles
+        description: "Distinct vehicles dispatched by the base in the month."
+      - name: load_run_id
+        description: "Loader run identifier that wrote this row."
+      - name: loaded_at
+        description: "UTC timestamp when the row was loaded."

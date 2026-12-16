@@ -7,22 +7,21 @@ TrustFlow: contract-driven AWS pipeline for NYC TLC data. The plan and phases li
 
 ```
 contract/            data contract (rules + sensitivity) and data-dictionary generator
-ingest/              monthly NYC TLC HTTP-to-S3 landing ingestion; fhv_bases.py = FHV base reference CSV to the lake
-lambda/landing_check/ S3-event Lambda + tests
-glue/                Glue PySpark job (shares the contract lib)
-loader/              idempotent warehouse loader (Postgres COPY + Redshift Data API); --dataset trips|fhv_bases
+ingest/              monthly NYC TLC HTTP-to-S3/local landing ingestion (tlc.py); fhv_bases.py = FHV base CSV
+lambda/landing_check/ S3-event Lambda + stdlib Parquet footer reader + tests
+glue/                Glue 5.0 / local PySpark job, post-write reconciliation, CloudWatch metrics
+loader/              idempotent warehouse loader + ops.* writer (Postgres COPY + Redshift Data API); --dataset trips|fhv_bases
 dags/                Airflow 3.4.1 DAGs (trustflow_monthly, trustflow_reference, trustflow_backfill_2024) + trustflow_common/
-dbt/                 dbt star schema (Postgres + Redshift; staging, SCD2 snapshot, incremental fct_trips; dim_base SCD2 in SQL + fct_base_monthly_activity from real base filings)
-infra/terraform/     main config; bootstrap/ = state bucket, lock, GitHub OIDC role
+dbt/                 dbt star schema (Postgres + Redshift; staging, zone SCD2 snapshot, dim_base SQL SCD2, incremental fct_trips, marts)
+infra/terraform/     main stack (lake, Glue catalog/job, Athena, Lambda, observability, optional Redshift); bootstrap/ = budgets, state bucket, OIDC role
 infra/observability/ StatsD mapping, Prometheus config, and Grafana provisioning + dashboards
-scripts/             reconcile, backfill, local job, and dbt fixture helpers
+scripts/             Glue artifact builder, local Spark runner, dbt fixture builder, and ops.* history backfill
 tests/               pytest (contract, transform, lambda, DAG integrity, loader)
-docs/adr/            architecture decision records
-docs/governance/     generated data dictionary
-.github/workflows/   ci.yml, gitleaks.yml (terraform.yml later)
+docs/                architecture.md, adr/ (0001-0010), governance/DATA_DICTIONARY.md, images/
+.github/workflows/   ci.yml, gitleaks.yml, terraform.yml
 ```
 
-Commands: `make` (help), `make venv`, `make lint`, `make dictionary`, `make check`, `make test`, `make test-docker`, `make dbt-venv`, `make dbt-build`, `make airflow-up`, `make airflow-down`, `make airflow-logs`, `make obs-up`, `make obs-backfill`, `make run-month`, `make backfill-2024`, `make fmt`.
+Commands: `make` (help), `make venv`, `make lint`, `make dictionary`, `make check`, `make test`, `make test-docker`, `make sample-docker`, `make glue-artifacts`, `make job-local`, `make db-up`, `make db-down`, `make load-local`, `make load-bases-local`, `make dbt-venv`, `make dbt-build`, `make airflow-up`, `make airflow-down`, `make airflow-logs`, `make obs-up`, `make obs-backfill`, `make run-month`, `make backfill-2024`, `make fmt`.
 
 Local PySpark on Windows crashes the Python worker; run Spark tests with `make test-docker` (Linux + Java 17, same as CI).
 

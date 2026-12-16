@@ -5,10 +5,14 @@ sources:
     schema: raw
     description: >-
       Raw warehouse tables populated atomically by the TrustFlow monthly loader
-      after Glue contract validation and row-count reconciliation.
+      after Glue contract validation and row-count reconciliation. Each monthly slice is replaced
+      (delete the month, insert the validated rows, write the audit row), so reloading a month
+      replaces it rather than duplicating it.
     tables:
       - name: trips
-        description: "Accepted canonical NYC TLC yellow and fhvhv trip records loaded by monthly partition."
+        description: >-
+          Accepted canonical NYC TLC yellow and fhvhv trip records, loaded by (service, source_year,
+          source_month) partition. Grain: one row per accepted trip (trip_key).
         columns:
           - name: trip_key
             description: "Deterministic SHA-256 surrogate key over canonical trip attributes."
@@ -33,6 +37,28 @@ sources:
             description: "Source file month (1..12)."
             data_tests:
               - not_null
+          - name: pickup_ts
+            description: "UTC trip pickup timestamp."
+          - name: dropoff_ts
+            description: "UTC trip dropoff timestamp."
+          - name: pu_location_id
+            description: "Pickup TLC Taxi Zone ID."
+          - name: do_location_id
+            description: "Dropoff TLC Taxi Zone ID."
+          - name: trip_distance_mi
+            description: "Trip distance in miles."
+          - name: fare_amount
+            description: "Base metered or passenger fare in USD."
+          - name: tip_amount
+            description: "Recorded tip amount in USD."
+          - name: total_amount
+            description: "Total passenger charge in USD."
+          - name: passenger_count
+            description: "Reported passenger count for yellow trips; NULL for fhvhv."
+          - name: vendor_code
+            description: "TPEP vendor ID string (yellow) or HVFHV license code (fhvhv)."
+          - name: payment_type
+            description: "Numeric TLC payment type code for yellow trips; NULL for fhvhv."
           - name: load_run_id
             description: "Identifier of the loader execution that wrote this monthly slice."
             data_tests:
@@ -43,12 +69,31 @@ sources:
               - not_null
 
       - name: load_audit
-        description: "Append-only audit log recording SUCCEEDED and FAILED monthly warehouse load attempts."
+        description: >-
+          Append-only audit log with one row per monthly load attempt (SUCCEEDED or FAILED).
+          Records the expected row count from the validated lake slice next to the rows actually
+          deleted and loaded, which is how reconciliation of lake and warehouse is evidenced.
         columns:
           - name: run_id
             description: "Loader run identifier."
             data_tests:
               - not_null
+          - name: source_year
+            description: "Year of the monthly slice that was loaded."
+          - name: source_month
+            description: "Month (1..12) of the slice that was loaded."
+          - name: expected_rows
+            description: "Row count the validated lake slice was expected to contain; the loader compares it with rows_loaded."
+          - name: rows_deleted
+            description: "Rows removed from the previous version of the slice before the insert."
+          - name: rows_loaded
+            description: "Rows actually inserted for the slice."
+          - name: started_at
+            description: "UTC timestamp when the load attempt started."
+          - name: finished_at
+            description: "UTC timestamp when the load attempt finished."
+          - name: error
+            description: "Failure message for a FAILED attempt; NULL when the load succeeded."
           - name: service
             description: "Loaded dataset: TLC service ('yellow' or 'fhvhv') or the FHV base reference ('fhv_base')."
             data_tests:
@@ -67,11 +112,28 @@ sources:
           in that month, which is the history source for dim_base.
         columns:
           - name: base_license_number
+            description: "TLC base license number (natural key together with the filing month)."
             data_tests:
               - not_null
+          - name: base_name
+            description: "Registered base name as filed in that month."
+          - name: dba
+            description: "Doing-business-as name as filed in that month; may be blank."
           - name: report_year
+            description: "Filing year."
             data_tests:
               - not_null
           - name: report_month
+            description: "Filing month (1..12)."
             data_tests:
               - not_null
+          - name: total_dispatched_trips
+            description: "Trips dispatched by the base in the month."
+          - name: total_dispatched_shared_trips
+            description: "Shared trips dispatched by the base in the month."
+          - name: unique_dispatched_vehicles
+            description: "Distinct vehicles dispatched by the base in the month."
+          - name: load_run_id
+            description: "Loader run identifier that wrote this row."
+          - name: loaded_at
+            description: "UTC timestamp when the row was loaded."

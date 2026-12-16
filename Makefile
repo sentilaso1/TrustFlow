@@ -91,6 +91,11 @@ dbt-venv: ## Create .venv-dbt and install dbt requirements
 dbt-build: ## Run dbt seed, snapshot, and build against local PostgreSQL
 	cd dbt && $(DBT_EXE) seed --profiles-dir . --target postgres && $(DBT_EXE) snapshot --profiles-dir . --target postgres && $(DBT_EXE) build --profiles-dir . --target postgres
 
+.PHONY: dbt-docs
+dbt-docs: ## Generate the static dbt docs site (needs a built local PostgreSQL warehouse)
+	cd dbt && $(DBT_EXE) docs generate --static --profiles-dir . --target postgres
+	@echo "Static docs: dbt/target/static_index.html"
+
 .PHONY: airflow-up
 airflow-up: ## Build and start the local Airflow stack (UI on http://localhost:8088)
 	mkdir -p $(LAKE_ROOT)
