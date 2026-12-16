@@ -104,6 +104,14 @@ airflow-down: ## Stop the local Airflow stack
 airflow-logs: ## Follow logs from Airflow services
 	$(COMPOSE) logs -f airflow-apiserver airflow-scheduler airflow-dag-processor airflow-triggerer
 
+.PHONY: obs-up
+obs-up: ## Start local observability stack (StatsD exporter, Prometheus :9090, Grafana :3000)
+	$(COMPOSE) up -d statsd-exporter prometheus grafana
+
+.PHONY: obs-backfill
+obs-backfill: ## Backfill ops.* warehouse tables from existing lake run summaries and DQ reports
+	$(if $(wildcard .env),set -a && . ./.env && set +a && ,)$(PY) scripts/backfill_ops_history.py --lake-root $(LAKE_ROOT)
+
 .PHONY: run-month
 run-month: ## Trigger trustflow_monthly (TARGET, SERVICES/SERVICE, YEAR, MONTH)
 	$(COMPOSE) exec airflow-scheduler airflow dags trigger trustflow_monthly --conf '{"target":"$(TARGET)","service":"$(RUN_SERVICE)","year":$(YEAR),"month":$(MONTH)}'

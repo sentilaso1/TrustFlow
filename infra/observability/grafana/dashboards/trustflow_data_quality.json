@@ -1,0 +1,960 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Contract validation accept rates, rule-level rejections, end-to-end row reconciliation, and NYC TLC mart trip summaries.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Accept rate from the most recent recorded run for each selected service.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 95
+              },
+              {
+                "color": "green",
+                "value": 98
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 10,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value_and_name",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT DISTINCT ON (sr.service)\n  sr.service,\n  ROUND((sr.accept_rate * 100.0)::numeric, 3)::double precision AS accept_rate_pct\nFROM ops.service_runs AS sr\nINNER JOIN ops.pipeline_runs AS pr\n  ON pr.dag_run_id = sr.dag_run_id\nWHERE sr.service IN (${service:sqlstring})\nORDER BY sr.service, pr.finished_at DESC, pr.recorded_at DESC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Latest Accept Rate per Service",
+      "transformations": [
+        {
+          "id": "rowsToFields",
+          "options": {}
+        }
+      ],
+      "type": "stat",
+      "uid": "dq-stat-latest-accept-rate"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Total input rows processed across selected services in the most recent pipeline run.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "locale"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 7,
+        "x": 10,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  COALESCE(SUM(sr.input_rows), 0)::bigint AS \"Input Rows\"\nFROM ops.service_runs AS sr\nWHERE sr.dag_run_id = (\n  SELECT pr.dag_run_id\n  FROM ops.pipeline_runs AS pr\n  WHERE EXISTS (\n    SELECT 1\n    FROM ops.service_runs AS s2\n    WHERE s2.dag_run_id = pr.dag_run_id\n      AND s2.service IN (${service:sqlstring})\n  )\n  ORDER BY pr.finished_at DESC, pr.recorded_at DESC\n  LIMIT 1\n)\n  AND sr.service IN (${service:sqlstring});",
+          "refId": "A"
+        }
+      ],
+      "title": "Rows Ingested (Last Run)",
+      "type": "stat",
+      "uid": "dq-stat-rows-last-run"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "End-to-end reconciliation check (input = accepted + rejected, and accepted = rows_loaded = fct_trips) on the most recent run.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "red",
+                  "index": 1,
+                  "text": "✗ Mismatch"
+                },
+                "1": {
+                  "color": "green",
+                  "index": 0,
+                  "text": "✓ Reconciled"
+                }
+              },
+              "type": "value"
+            },
+            {
+              "options": {
+                "match": "null",
+                "result": {
+                  "color": "dark-gray",
+                  "index": 2,
+                  "text": "No Runs"
+                }
+              },
+              "type": "special"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 7,
+        "x": 17,
+        "y": 0
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "percentChangeColorMode": "standard",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "value",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  CASE\n    WHEN COUNT(*) = 0 THEN NULL\n    WHEN BOOL_AND(sr.reconciled) THEN 1\n    ELSE 0\n  END AS reconciled_flag\nFROM ops.service_runs AS sr\nWHERE sr.dag_run_id = (\n  SELECT pr.dag_run_id\n  FROM ops.pipeline_runs AS pr\n  WHERE EXISTS (\n    SELECT 1\n    FROM ops.service_runs AS s2\n    WHERE s2.dag_run_id = pr.dag_run_id\n      AND s2.service IN (${service:sqlstring})\n  )\n  ORDER BY pr.finished_at DESC, pr.recorded_at DESC\n  LIMIT 1\n)\n  AND sr.service IN (${service:sqlstring});",
+          "refId": "A"
+        }
+      ],
+      "title": "Reconciled (Last Run)",
+      "type": "stat",
+      "uid": "dq-stat-reconciled"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Monthly contract accept rate (%) per service using the latest recorded run for each (service, year, month) partition.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Accept Rate (%)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 7,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "max": 100,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH latest_service_month AS (\n  SELECT DISTINCT ON (sr.service, pr.year, pr.month)\n    make_date(pr.year::int, pr.month::int, 1)::timestamp AS \"time\",\n    sr.service,\n    (sr.accept_rate * 100.0)::double precision AS accept_rate_pct\n  FROM ops.service_runs AS sr\n  INNER JOIN ops.pipeline_runs AS pr\n    ON pr.dag_run_id = sr.dag_run_id\n  WHERE sr.service IN (${service:sqlstring})\n  ORDER BY sr.service, pr.year, pr.month, pr.finished_at DESC, pr.recorded_at DESC\n)\nSELECT\n  \"time\",\n  service,\n  accept_rate_pct\nFROM latest_service_month\nORDER BY \"time\" ASC, service ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Accept Rate by Month per Service",
+      "type": "timeseries",
+      "uid": "dq-ts-accept-rate-by-month"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Per-run row counts across landing input, contract-accepted curated Parquet, warehouse raw.trips load, and dbt marts.fct_trips.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Rows",
+            "axisPlacement": "auto",
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "locale"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "id": 5,
+      "options": {
+        "barRadius": 0.05,
+        "barWidth": 0.8,
+        "fullHighlight": false,
+        "groupWidth": 0.75,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "never",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xTickLabelRotation": -30,
+        "xTickLabelSpacing": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH recent_runs AS (\n  SELECT\n    pr.dag_run_id,\n    pr.finished_at,\n    pr.recorded_at,\n    CONCAT(pr.year, '-', LPAD(pr.month::text, 2, '0'), ' · ', RIGHT(pr.dag_run_id, 12)) AS run_label,\n    SUM(sr.input_rows)::bigint AS \"Input\",\n    SUM(sr.accepted_rows)::bigint AS \"Accepted\",\n    SUM(sr.rows_loaded)::bigint AS \"Loaded\",\n    SUM(sr.fct_trips_rows)::bigint AS \"fct_trips\"\n  FROM ops.pipeline_runs AS pr\n  INNER JOIN ops.service_runs AS sr\n    ON sr.dag_run_id = pr.dag_run_id\n  WHERE sr.service IN (${service:sqlstring})\n  GROUP BY pr.dag_run_id, pr.year, pr.month, pr.finished_at, pr.recorded_at\n  ORDER BY pr.finished_at DESC, pr.recorded_at DESC\n  LIMIT 12\n)\nSELECT\n  run_label AS \"Run\",\n  \"Input\",\n  \"Accepted\",\n  \"Loaded\",\n  \"fct_trips\"\nFROM recent_runs\nORDER BY finished_at ASC, recorded_at ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Rows: input vs accepted vs loaded vs fct_trips",
+      "type": "barchart",
+      "uid": "dq-bar-reconciliation-rows"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Quarantined row counts by violated contract rule for the latest loaded (year, month) partition.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Rejected Rows",
+            "axisPlacement": "auto",
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              }
+            ]
+          },
+          "unit": "locale"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 13
+      },
+      "id": 6,
+      "options": {
+        "barRadius": 0.05,
+        "barWidth": 0.75,
+        "fullHighlight": false,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "single",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH latest_run_per_month AS (\n  SELECT DISTINCT ON (r.service, r.year, r.month)\n    r.dag_run_id,\n    r.service,\n    r.year,\n    r.month\n  FROM ops.rejections AS r\n  INNER JOIN ops.pipeline_runs AS pr\n    ON pr.dag_run_id = r.dag_run_id\n  WHERE r.service IN (${service:sqlstring})\n  ORDER BY r.service, r.year, r.month, pr.finished_at DESC, pr.recorded_at DESC\n),\nmax_period AS (\n  SELECT MAX(year * 100 + month) AS ym\n  FROM latest_run_per_month\n)\nSELECT\n  r.rejection_rule AS \"Rule\",\n  SUM(r.rows)::bigint AS \"Rejected Rows\"\nFROM ops.rejections AS r\nINNER JOIN latest_run_per_month AS l\n  ON l.dag_run_id = r.dag_run_id\n AND l.service = r.service\nINNER JOIN max_period AS mp\n  ON (r.year * 100 + r.month) = mp.ym\nGROUP BY r.rejection_rule\nHAVING SUM(r.rows) > 0\nORDER BY \"Rejected Rows\" DESC, r.rejection_rule ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Rejections by Rule (Latest Month)",
+      "type": "barchart",
+      "uid": "dq-bar-rejections-latest-month"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Cumulative quarantined row counts by violated contract rule across all loaded months (deduplicated to latest run per month).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Rejected Rows",
+            "axisPlacement": "auto",
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              }
+            ]
+          },
+          "unit": "locale"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 13
+      },
+      "id": 7,
+      "options": {
+        "barRadius": 0.05,
+        "barWidth": 0.75,
+        "fullHighlight": false,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "single",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH latest_run_per_month AS (\n  SELECT DISTINCT ON (r.service, r.year, r.month)\n    r.dag_run_id,\n    r.service\n  FROM ops.rejections AS r\n  INNER JOIN ops.pipeline_runs AS pr\n    ON pr.dag_run_id = r.dag_run_id\n  WHERE r.service IN (${service:sqlstring})\n  ORDER BY r.service, r.year, r.month, pr.finished_at DESC, pr.recorded_at DESC\n)\nSELECT\n  r.rejection_rule AS \"Rule\",\n  SUM(r.rows)::bigint AS \"Rejected Rows\"\nFROM ops.rejections AS r\nINNER JOIN latest_run_per_month AS l\n  ON l.dag_run_id = r.dag_run_id\n AND l.service = r.service\nGROUP BY r.rejection_rule\nHAVING SUM(r.rows) > 0\nORDER BY \"Rejected Rows\" DESC, r.rejection_rule ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Rejections by Rule (All Months)",
+      "type": "barchart",
+      "uid": "dq-bar-rejections-all-months"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Daily accepted trip volumes by service from dbt marts.mart_daily_zone_trips.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Trips / Day",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "locale"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 14,
+        "x": 0,
+        "y": 21
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [
+            "sum",
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  pickup_date::timestamp AS \"time\",\n  service,\n  SUM(trip_count)::bigint AS trips\nFROM marts.mart_daily_zone_trips\nWHERE service IN (${service:sqlstring})\nGROUP BY pickup_date, service\nORDER BY \"time\" ASC, service ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Trips per Day (marts.mart_daily_zone_trips)",
+      "type": "timeseries",
+      "uid": "dq-ts-marts-trips-per-day"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Top 10 NYC taxi pickup zones ranked by total accepted trip count in marts.mart_daily_zone_trips.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Trips",
+            "axisPlacement": "auto",
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "unit": "locale"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 10,
+        "x": 14,
+        "y": 21
+      },
+      "id": 9,
+      "options": {
+        "barRadius": 0.05,
+        "barWidth": 0.75,
+        "fullHighlight": false,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "orientation": "horizontal",
+        "showValue": "auto",
+        "stacking": "none",
+        "tooltip": {
+          "mode": "single",
+          "sort": "desc"
+        },
+        "xTickLabelRotation": 0,
+        "xTickLabelSpacing": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  CONCAT(pu_zone_name, ' (', pu_borough, ')') AS \"Pickup Zone\",\n  SUM(trip_count)::bigint AS \"Trips\"\nFROM marts.mart_daily_zone_trips\nWHERE service IN (${service:sqlstring})\nGROUP BY pu_zone_name, pu_borough\nORDER BY \"Trips\" DESC, \"Pickup Zone\" ASC\nLIMIT 10;",
+          "refId": "A"
+        }
+      ],
+      "title": "Top 10 Pickup Zones",
+      "type": "barchart",
+      "uid": "dq-bar-marts-top10-pickup-zones"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Most recent 20 recorded pipeline runs from ops.pipeline_runs.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "id": 10,
+      "options": {
+        "cellHeight": "sm",
+        "footer": {
+          "countRows": false,
+          "fields": "",
+          "reducer": [
+            "sum"
+          ],
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n  pr.dag_run_id AS \"DAG Run ID\",\n  pr.target AS \"Target\",\n  CONCAT(pr.year, '-', LPAD(pr.month::text, 2, '0')) AS \"Month\",\n  pr.status AS \"Status\",\n  pr.reconciled AS \"Reconciled\",\n  pr.total_input_rows AS \"Input Rows\",\n  pr.total_accepted_rows AS \"Accepted Rows\",\n  pr.total_rejected_rows AS \"Rejected Rows\",\n  ROUND((pr.accept_rate * 100.0)::numeric, 3) AS \"Accept Rate (%)\",\n  ROUND(pr.duration_seconds::numeric, 2) AS \"Duration (s)\",\n  pr.started_at AS \"Started At (UTC)\",\n  pr.finished_at AS \"Finished At (UTC)\"\nFROM ops.pipeline_runs AS pr\nWHERE EXISTS (\n  SELECT 1\n  FROM ops.service_runs AS sr\n  WHERE sr.dag_run_id = pr.dag_run_id\n    AND sr.service IN (${service:sqlstring})\n)\nORDER BY pr.finished_at DESC, pr.recorded_at DESC\nLIMIT 20;",
+          "refId": "A"
+        }
+      ],
+      "title": "Last 20 Pipeline Runs",
+      "type": "table",
+      "uid": "dq-table-last-20-pipeline-runs"
+    }
+  ],
+  "preload": false,
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": [
+    "trustflow",
+    "data-quality",
+    "contract"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allValue": null,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "description": "Filter by NYC TLC trip service.",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Service",
+        "multi": true,
+        "name": "service",
+        "options": [
+          {
+            "selected": true,
+            "text": "All",
+            "value": "$__all"
+          },
+          {
+            "selected": false,
+            "text": "yellow",
+            "value": "yellow"
+          },
+          {
+            "selected": false,
+            "text": "fhvhv",
+            "value": "fhvhv"
+          }
+        ],
+        "query": "yellow,fhvhv",
+        "skipUrlSync": false,
+        "type": "custom"
+      }
+    ]
+  },
+  "time": {
+    "from": "2024-01-01T00:00:00.000Z",
+    "to": "2024-12-31T23:59:59.000Z"
+  },
+  "timepicker": {},
+  "timezone": "utc",
+  "title": "TrustFlow — Data Quality",
+  "uid": "trustflow-data-quality",
+  "version": 1,
+  "weekStart": ""
+}

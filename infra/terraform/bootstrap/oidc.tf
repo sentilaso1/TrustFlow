@@ -290,6 +290,69 @@ data "aws_iam_policy_document" "deployer" {
     }
   }
 
+  # Alerting: SNS topic, alarms, dashboard and EventBridge rule, all limited to project-prefixed names.
+  statement {
+    sid       = "ProjectSnsTopics"
+    effect    = "Allow"
+    actions   = ["sns:*"]
+    resources = ["arn:${local.partition}:sns:${var.region}:${local.account_id}:${var.project}-*"]
+  }
+
+  statement {
+    sid    = "ProjectAlarms"
+    effect = "Allow"
+    actions = [
+      "cloudwatch:PutMetricAlarm",
+      "cloudwatch:DeleteAlarms",
+      "cloudwatch:ListTagsForResource",
+      "cloudwatch:TagResource",
+      "cloudwatch:UntagResource",
+    ]
+    resources = ["arn:${local.partition}:cloudwatch:${var.region}:${local.account_id}:alarm:${var.project}-*"]
+  }
+
+  # DescribeAlarms does not support resource-level permissions.
+  statement {
+    sid       = "DescribeAlarms"
+    effect    = "Allow"
+    actions   = ["cloudwatch:DescribeAlarms"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "ProjectDashboards"
+    effect = "Allow"
+    actions = [
+      "cloudwatch:PutDashboard",
+      "cloudwatch:GetDashboard",
+      "cloudwatch:DeleteDashboards",
+    ]
+    resources = ["arn:${local.partition}:cloudwatch::${local.account_id}:dashboard/${var.project}-*"]
+  }
+
+  statement {
+    sid       = "ListDashboards"
+    effect    = "Allow"
+    actions   = ["cloudwatch:ListDashboards"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "ProjectEventRules"
+    effect = "Allow"
+    actions = [
+      "events:PutRule",
+      "events:DeleteRule",
+      "events:DescribeRule",
+      "events:PutTargets",
+      "events:RemoveTargets",
+      "events:ListTargetsByRule",
+      "events:TagResource",
+      "events:ListTagsForResource",
+    ]
+    resources = ["arn:${local.partition}:events:${var.region}:${local.account_id}:rule/${var.project}-*"]
+  }
+
   statement {
     sid       = "WhoAmI"
     effect    = "Allow"

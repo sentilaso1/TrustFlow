@@ -96,3 +96,25 @@ variable "redshift_daily_rpu_hours_limit" {
     error_message = "redshift_daily_rpu_hours_limit must be at least 1."
   }
 }
+
+variable "alert_emails" {
+  description = "Email addresses subscribed to the alerts SNS topic (each must confirm the subscription)."
+  type        = list(string)
+}
+
+variable "accept_rate_threshold" {
+  description = "Alarm when a run's accepted-row ratio drops below this value (0..1)."
+  type        = number
+  default     = 0.95
+
+  validation {
+    condition     = var.accept_rate_threshold >= 0 && var.accept_rate_threshold <= 1
+    error_message = "accept_rate_threshold must be between 0 and 1."
+  }
+}
+
+variable "glue_duration_alarm_seconds" {
+  description = "Alarm when a validation run takes longer than this many seconds."
+  type        = number
+  default     = 600
+}

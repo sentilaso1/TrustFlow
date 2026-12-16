@@ -1,5 +1,9 @@
-# Copy to terraform.tfvars (gitignored). All values are optional.
+# Copy to terraform.tfvars (gitignored). alert_emails is required; the rest are optional.
 # region                   = "us-east-1"
 # aws_profile              = "my-profile"
 # landing_retention_days   = 14
 # athena_scan_cutoff_bytes = 1073741824
+# Required: addresses that receive alerts (each gets a confirmation email from SNS).
+alert_emails = ["you@example.com"]
+# accept_rate_threshold       = 0.95
+# glue_duration_alarm_seconds = 600

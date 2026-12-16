@@ -13,6 +13,10 @@ x-airflow-common: &airflow-common
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "${AIRFLOW_ADMIN_USER:-admin}:admin"
     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/logs/simple_auth_manager_passwords.json
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-change-me-change-me-change-me-change-me}
+    AIRFLOW__METRICS__STATSD_ON: "True"
+    AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
+    AIRFLOW__METRICS__STATSD_PORT: "9125"
+    AIRFLOW__METRICS__STATSD_PREFIX: airflow
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-trustflow}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/airflow
     AIRFLOW_CONN_TRUSTFLOW_POSTGRES: postgresql://${POSTGRES_USER:-trustflow}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-trustflow}
     AIRFLOW_CONN_AWS_DEFAULT: "aws://?region_name=${AWS_DEFAULT_REGION:-us-east-1}${AWS_PROFILE:+&profile_name=}${AWS_PROFILE:-}"
@@ -81,6 +85,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      statsd-exporter:
+        condition: service_started
 
   airflow-apiserver:
     <<: *airflow-common
@@ -104,6 +110,8 @@ services:
         condition: service_healthy
       airflow-init:
         condition: service_completed_successfully
+      statsd-exporter:
+        condition: service_started
 
   airflow-scheduler:
     <<: *airflow-common
@@ -117,6 +125,8 @@ services:
         condition: service_completed_successfully
       airflow-apiserver:
         condition: service_healthy
+      statsd-exporter:
+        condition: service_started
 
   airflow-dag-processor:
     <<: *airflow-common
@@ -128,6 +138,8 @@ services:
         condition: service_healthy
       airflow-init:
         condition: service_completed_successfully
+      statsd-exporter:
+        condition: service_started
 
   airflow-triggerer:
     <<: *airflow-common
@@ -141,7 +153,67 @@ services:
         condition: service_completed_successfully
       airflow-apiserver:
         condition: service_healthy
+      statsd-exporter:
+        condition: service_started
+
+  statsd-exporter:
+    image: prom/statsd-exporter:v0.28.0
+    command:
+      - "--statsd.mapping-config=/etc/statsd-exporter/statsd_mapping.yml"
+      - "--statsd.listen-udp=:9125"
+      - "--statsd.listen-tcp=:9125"
+      - "--web.listen-address=:9102"
+    volumes:
+      - ./observability/statsd_mapping.yml:/etc/statsd-exporter/statsd_mapping.yml:ro
+    mem_limit: 512m
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    mem_limit: 512m
+    restart: unless-stopped
+    depends_on:
+      statsd-exporter:
+        condition: service_started
+
+  grafana:
+    image: grafana/grafana-oss:11.4.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-change-me}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-trustflow}
+      POSTGRES_USER: ${POSTGRES_USER:-trustflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - ./observability/grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - ./observability/grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    mem_limit: 512m
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      prometheus:
+        condition: service_started
 
 volumes:
   postgres_data:
   airflow_logs:
+  prometheus_data:
+  grafana_data:

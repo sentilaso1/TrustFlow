@@ -62,3 +62,13 @@ output "redshift_copy_role_arn" {
   description = "IAM role Redshift assumes to COPY from curated/ (null when disabled)."
   value       = one(aws_iam_role.redshift_copy[*].arn)
 }
+
+output "alerts_topic_arn" {
+  description = "SNS topic that receives alarm and Glue failure notifications."
+  value       = aws_sns_topic.alerts.arn
+}
+
+output "dashboard_name" {
+  description = "CloudWatch dashboard for the pipeline."
+  value       = aws_cloudwatch_dashboard.pipeline.dashboard_name
+}

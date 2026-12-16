@@ -174,9 +174,16 @@ def test_valid_yellow_file_produces_accepted_manifest(
     assert manifest["reasons"] == []
     assert manifest["checked_at"].endswith("Z")
 
-    json_logs = [json.loads(rec.getMessage()) for rec in caplog.records if rec.name == handler.__name__]
-    assert len(json_logs) == 1
-    assert json_logs[0]["status"] == "ACCEPTED"
+    records = [rec for rec in caplog.records if rec.name == handler.__name__]
+    assert len(records) == 1
+    assert records[0].getMessage() == "landing_check ACCEPTED"
+    assert records[0].status == "ACCEPTED"
+    assert records[0].service == "yellow"
+    assert records[0].year == 2024
+    assert records[0].month == 1
+    assert records[0].num_rows == 5
+    assert records[0].source_key == key
+    assert records[0].reasons == []
 
 
 def test_missing_column_and_type_mismatch_produce_rejected_manifest(s3_client: Any) -> None:

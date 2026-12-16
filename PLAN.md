@@ -163,6 +163,7 @@ Nguyên tắc: **làm local trước, lên cloud sau** để giữ chi phí th�
 | 5 — Warehouse loader | Code xong — Postgres local: yellow 2024-01 load 2.926.133 dòng, chạy lại không trùng; Redshift (Data API) + Terraform có sẵn nhưng TẮT, chưa chạy thật |
 | 6 — dbt star schema | Xong (Postgres local) — 144/144 PASS. 2 fact (fct_trips incremental 2.926.133 dòng yellow 2024-01; fct_base_monthly_activity 60.881 dòng 2015–2026). dim_base SCD2 lịch sử THẬT: 1.129 base, 21 base đổi tên/DBA (2019–2020). dim_zone SCD2 (bảng zone TLC không đổi — chứng minh bằng unit test) |
 | 7 — Airflow 3.4.1 | Xong (local) — trustflow_monthly chạy thật yellow 2024-01 end-to-end trong 192s (ingest→landing check→Spark→Postgres→dbt→reconcile→run_summary); 3 DAG import sạch; đường AWS (Glue deferrable, Redshift Data API) chưa chạy thật |
-| 8–10 | Chưa làm |
+| 8 — Observability | Xong local: Grafana 2 dashboard (Data Quality, Pipeline Ops) với dữ liệu thật, ops.* tự ghi sau mỗi run, Airflow StatsD→Prometheus. AWS: 8 metric + 6 alarm + EventBridge Glue-failed + dashboard CloudWatch (code xong, chờ apply) |
+| 9–10 | Chưa làm |
 
 Ghi chú chi phí: Redshift Serverless và Glue job chỉ tạo khi chạy thật rồi `destroy`; dbt phát triển trên Postgres local.

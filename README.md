@@ -46,7 +46,21 @@ AWS us-east-1) and `python -m loader --backend postgres|redshift --dataset fhv_b
 
 ## Status
 
-Phase 7 — Airflow orchestration (local + AWS targets)
+Phase 8 — observability
+
+## Dashboards
+
+Start the local observability stack (StatsD exporter, Prometheus, and Grafana) and backfill warehouse `ops.*` tables from existing `data/lake` run artifacts:
+
+```bash
+make obs-up
+make obs-backfill
+```
+
+- **Grafana** (`http://localhost:3000`, sign in with `GRAFANA_USER` / `GRAFANA_PASSWORD` from `.env`):
+  - **TrustFlow — Data Quality**: latest per-service contract accept rate, rows ingested on the last run, end-to-end reconciliation status (`✓` / `✗`), monthly accept-rate time series, rule-level rejection bar charts (`ops.rejections`, latest month and all months), per-run row comparison (`input` vs `accepted` vs `loaded` vs `fct_trips`), last 20 runs table (`ops.pipeline_runs`), plus daily trip volumes and top 10 pickup zones from `marts.mart_daily_zone_trips`.
+  - **TrustFlow — Pipeline Operations**: per-run stacked stage durations (`ingest`, `transform`, `load`, `dbt_build`, `reconcile`), total runtime trend across runs, and live Airflow StatsD/Prometheus panels (DAG run duration, task finish counts by state, scheduler heartbeat, and task p99 duration).
+- **Prometheus** (`http://localhost:9090`, 15-day local TSDB retention): scrapes `statsd-exporter` for labelled Airflow 3 runtime metrics.
 
 ## Run it locally
 

@@ -14,7 +14,7 @@ loader/              idempotent warehouse loader (Postgres COPY + Redshift Data 
 dags/                Airflow 3.4.1 DAGs (trustflow_monthly, trustflow_reference, trustflow_backfill_2024) + trustflow_common/
 dbt/                 dbt star schema (Postgres + Redshift; staging, SCD2 snapshot, incremental fct_trips; dim_base SCD2 in SQL + fct_base_monthly_activity from real base filings)
 infra/terraform/     main config; bootstrap/ = state bucket, lock, GitHub OIDC role
-infra/grafana/       dashboards
+infra/observability/ StatsD mapping, Prometheus config, and Grafana provisioning + dashboards
 scripts/             reconcile, backfill, local job, and dbt fixture helpers
 tests/               pytest (contract, transform, lambda, DAG integrity, loader)
 docs/adr/            architecture decision records
@@ -22,7 +22,7 @@ docs/governance/     generated data dictionary
 .github/workflows/   ci.yml, gitleaks.yml (terraform.yml later)
 ```
 
-Commands: `make` (help), `make venv`, `make lint`, `make dictionary`, `make check`, `make test`, `make test-docker`, `make dbt-venv`, `make dbt-build`, `make airflow-up`, `make airflow-down`, `make airflow-logs`, `make run-month`, `make backfill-2024`, `make fmt`.
+Commands: `make` (help), `make venv`, `make lint`, `make dictionary`, `make check`, `make test`, `make test-docker`, `make dbt-venv`, `make dbt-build`, `make airflow-up`, `make airflow-down`, `make airflow-logs`, `make obs-up`, `make obs-backfill`, `make run-month`, `make backfill-2024`, `make fmt`.
 
 Local PySpark on Windows crashes the Python worker; run Spark tests with `make test-docker` (Linux + Java 17, same as CI).
 

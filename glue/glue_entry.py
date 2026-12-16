@@ -10,6 +10,7 @@ from awsglue.utils import getResolvedOptions
 from pyspark.sql import SparkSession
 
 from glue.job import JobArgs, run
+from glue.metrics import publish_run_metrics
 from glue.storage import S3Storage
 
 
@@ -27,6 +28,7 @@ def main() -> None:
     spark = SparkSession.builder.getOrCreate()
     report = run(spark, S3Storage(resolved["lake_bucket"]), args)
     print(json.dumps(report, sort_keys=True))
+    publish_run_metrics(report)
 
 
 if __name__ == "__main__":

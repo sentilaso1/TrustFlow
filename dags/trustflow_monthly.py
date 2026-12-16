@@ -36,6 +36,7 @@ from trustflow_common.targets import (  # noqa: E402
     postgres_reference_dims_ready,
     read_dq_report,
     reconcile_marts_counts,
+    resolve_ops_backend,
     resolve_services,
     resolve_year_month,
     run_local_landing_check,
@@ -384,6 +385,17 @@ def trustflow_monthly() -> None:
             stage_timings_seconds=stage_timings,
         )
         rel_path, _ = write_monthly_run_summary(make_text_store(target), summary, log=logger)
+        try:
+            ensure_repo_on_sys_path()
+            from loader.ops import record_run
+
+            record_run(resolve_ops_backend(target), summary, dq_reports)
+        except Exception:
+            logger.exception(
+                "Failed to record ops metrics for dag_run_id=%r (target=%r); continuing without failing run.",
+                summary.get("dag_run_id"),
+                target,
+            )
         return {
             "duration_seconds": summary["duration_seconds"],
             "summary_path": rel_path,

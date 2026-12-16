@@ -185,10 +185,14 @@ def get_redshift_settings() -> dict[str, str]:
 
 
 def get_pg_dsn() -> str:
-    """Resolve PostgreSQL warehouse DSN from PG_DSN, Airflow Variable, or POSTGRES_* env vars."""
+    """Resolve PostgreSQL warehouse DSN from PG_DSN, Airflow connection/Variable, or POSTGRES_* env vars."""
     dsn = os.environ.get("PG_DSN", "").strip()
     if dsn:
         return dsn
+
+    conn_dsn = os.environ.get("AIRFLOW_CONN_TRUSTFLOW_POSTGRES", "").strip()
+    if conn_dsn:
+        return conn_dsn
 
     from airflow.sdk import Variable
 
@@ -206,6 +210,24 @@ def get_pg_dsn() -> str:
         return f"postgresql://{auth}@{host}:{port}/{dbname}"
 
     raise ValueError("PostgreSQL DSN is not configured; set PG_DSN or POSTGRES_* environment variables.")
+
+
+def resolve_ops_backend(target: str) -> Any:
+    """Resolve the warehouse backend (PostgreSQL DSN or RedshiftDataApiBackend) for ops recording."""
+    validated = validate_target(target)
+    if validated == "local":
+        return get_pg_dsn()
+
+    ensure_repo_on_sys_path()
+    from loader.load import RedshiftDataApiBackend
+
+    rs_cfg = get_redshift_settings()
+    return RedshiftDataApiBackend(
+        workgroup=rs_cfg["workgroup"],
+        database=rs_cfg["database"],
+        iam_role_arn=rs_cfg["iam_role_arn"],
+        s3_bucket=rs_cfg["s3_bucket"],
+    )
 
 
 def make_text_store(target: str) -> TextStore:

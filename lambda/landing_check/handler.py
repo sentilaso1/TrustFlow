@@ -324,15 +324,14 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         parsed = parse_landing_key(source_key)
         if parsed is None:
             logger.info(
-                json.dumps(
-                    {
-                        "reason": "ignored_key_pattern",
-                        "source_bucket": source_bucket,
-                        "source_key": source_key,
-                        "status": "IGNORED",
-                    },
-                    sort_keys=True,
-                )
+                "landing_check %s",
+                "IGNORED",
+                extra={
+                    "reason": "ignored_key_pattern",
+                    "source_bucket": source_bucket,
+                    "source_key": source_key,
+                    "status": "IGNORED",
+                },
             )
             continue
 
@@ -359,22 +358,21 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         )
 
         logger.info(
-            json.dumps(
-                {
-                    "manifest_bucket": target_bucket,
-                    "manifest_key": target_key,
-                    "month": month,
-                    "num_rows": manifest["num_rows"],
-                    "reasons": manifest["reasons"],
-                    "service": service,
-                    "size_bytes": manifest["size_bytes"],
-                    "source_bucket": source_bucket,
-                    "source_key": source_key,
-                    "status": manifest["status"],
-                    "year": year,
-                },
-                sort_keys=True,
-            )
+            "landing_check %s",
+            manifest["status"],
+            extra={
+                "manifest_bucket": target_bucket,
+                "manifest_key": target_key,
+                "month": month,
+                "num_rows": manifest["num_rows"],
+                "reasons": manifest["reasons"],
+                "service": service,
+                "size_bytes": manifest["size_bytes"],
+                "source_bucket": source_bucket,
+                "source_key": source_key,
+                "status": manifest["status"],
+                "year": year,
+            },
         )
         manifests.append(manifest)
 

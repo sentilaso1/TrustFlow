@@ -1,0 +1,30 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: trustflow-prom
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: false
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s
+
+  - name: TrustFlow Warehouse
+    type: grafana-postgresql-datasource
+    uid: trustflow-pg
+    access: proxy
+    url: $__env{POSTGRES_HOST}:$__env{POSTGRES_PORT}
+    user: $__env{POSTGRES_USER}
+    database: $__env{POSTGRES_DB}
+    isDefault: true
+    editable: false
+    jsonData:
+      database: $__env{POSTGRES_DB}
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+    secureJsonData:
+      password: $__env{POSTGRES_PASSWORD}

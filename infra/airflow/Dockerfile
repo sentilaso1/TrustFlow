@@ -23,6 +23,7 @@ RUN python -c "import urllib.request; lines = urllib.request.urlopen('${AIRFLOW_
         "pyspark==3.5.2" \
         "psycopg[binary]" \
         "pyarrow" \
+        "statsd" \
     && rm -f /tmp/constraints.txt
 
 RUN python -m venv /home/airflow/dbt-venv \

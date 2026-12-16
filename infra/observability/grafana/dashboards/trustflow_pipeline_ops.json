@@ -1,0 +1,679 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Pipeline stage timing breakdowns from warehouse ops tables and live Airflow 3 StatsD/Prometheus operational metrics.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "Stacked runtime breakdown across ingest, Spark/Glue transform, warehouse load, dbt build, and marts reconciliation per pipeline run.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Duration (s)",
+            "axisPlacement": "auto",
+            "fillOpacity": 85,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineWidth": 1,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 13,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "barRadius": 0.05,
+        "barWidth": 0.75,
+        "fullHighlight": false,
+        "groupWidth": 0.7,
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "orientation": "vertical",
+        "showValue": "never",
+        "stacking": "normal",
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        },
+        "xTickLabelRotation": -30,
+        "xTickLabelSpacing": 0
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH recent_runs AS (\n  SELECT\n    pr.dag_run_id,\n    pr.finished_at,\n    pr.recorded_at,\n    CONCAT(pr.year, '-', LPAD(pr.month::text, 2, '0'), ' · ', RIGHT(pr.dag_run_id, 12)) AS run_label,\n    ROUND(pr.ingest_seconds::numeric, 3)::double precision AS \"Ingest\",\n    ROUND(pr.transform_seconds::numeric, 3)::double precision AS \"Transform\",\n    ROUND(pr.load_seconds::numeric, 3)::double precision AS \"Load\",\n    ROUND(pr.dbt_build_seconds::numeric, 3)::double precision AS \"dbt Build\",\n    ROUND(pr.reconcile_seconds::numeric, 3)::double precision AS \"Reconcile\"\n  FROM ops.pipeline_runs AS pr\n  WHERE EXISTS (\n    SELECT 1\n    FROM ops.service_runs AS sr\n    WHERE sr.dag_run_id = pr.dag_run_id\n      AND sr.service IN (${service:sqlstring})\n  )\n  ORDER BY pr.finished_at DESC, pr.recorded_at DESC\n  LIMIT 20\n)\nSELECT\n  run_label AS \"Run\",\n  \"Ingest\",\n  \"Transform\",\n  \"Load\",\n  \"dbt Build\",\n  \"Reconcile\"\nFROM recent_runs\nORDER BY finished_at ASC, recorded_at ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Stage Duration per Run (Stacked)",
+      "type": "barchart",
+      "uid": "ops-bar-stage-duration-stacked"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "trustflow-pg"
+      },
+      "description": "End-to-end wall-clock duration trend across the most recent 50 recorded pipeline runs.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Total Duration (s)",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 6,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 11,
+        "x": 13,
+        "y": 0
+      },
+      "id": 2,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "max",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "trustflow-pg"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH recent_runs AS (\n  SELECT\n    pr.dag_run_id,\n    pr.duration_seconds,\n    pr.finished_at,\n    pr.recorded_at\n  FROM ops.pipeline_runs AS pr\n  WHERE EXISTS (\n    SELECT 1\n    FROM ops.service_runs AS sr\n    WHERE sr.dag_run_id = pr.dag_run_id\n      AND sr.service IN (${service:sqlstring})\n  )\n  ORDER BY pr.finished_at DESC, pr.recorded_at DESC\n  LIMIT 50\n)\nSELECT\n  ROW_NUMBER() OVER (ORDER BY finished_at ASC, recorded_at ASC)::integer AS \"Run #\",\n  ROUND(duration_seconds::numeric, 3)::double precision AS \"Total Duration\"\nFROM recent_runs\nORDER BY \"Run #\" ASC;",
+          "refId": "A"
+        }
+      ],
+      "title": "Total Run Time Trend",
+      "type": "trend",
+      "uid": "ops-trend-total-runtime"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trustflow-prom"
+      },
+      "description": "Airflow DAG run duration exported via StatsD to Prometheus (p99 and mean across runs).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Duration (s)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 9
+      },
+      "id": 3,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trustflow-prom"
+          },
+          "editorMode": "code",
+          "expr": "airflow_dagrun_duration_seconds{quantile=\"0.99\"}",
+          "legendFormat": "{{dag_id}} ({{state}} p99)",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trustflow-prom"
+          },
+          "editorMode": "code",
+          "expr": "airflow_dagrun_duration_seconds_sum / clamp_min(airflow_dagrun_duration_seconds_count, 1)",
+          "legendFormat": "{{dag_id}} ({{state}} avg)",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Airflow DAG Run Duration (Prometheus)",
+      "type": "timeseries",
+      "uid": "ops-prom-dagrun-duration"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trustflow-prom"
+      },
+      "description": "Cumulative Airflow task instance finishes grouped by DAG and terminal/intermediate state (success, failed, up_for_retry, skipped).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Task Finishes",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 9
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trustflow-prom"
+          },
+          "editorMode": "code",
+          "expr": "sum by (dag_id, state) (airflow_ti_finish_total)",
+          "legendFormat": "{{dag_id}} — {{state}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Task Finish Counts by State (Prometheus)",
+      "type": "timeseries",
+      "uid": "ops-prom-task-counts-by-state"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trustflow-prom"
+      },
+      "description": "Airflow scheduler heartbeat rate per minute exported via StatsD.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Heartbeats / min",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "decimals": 1,
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "cpm"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 9
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "calcs": [
+            "mean",
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trustflow-prom"
+          },
+          "editorMode": "code",
+          "expr": "rate(airflow_scheduler_heartbeat_total[1m]) * 60",
+          "legendFormat": "Scheduler Heartbeats / min",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Scheduler Heartbeat (Prometheus)",
+      "type": "timeseries",
+      "uid": "ops-prom-scheduler-heartbeat"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trustflow-prom"
+      },
+      "description": "Per-task execution duration p99 exported from Airflow StatsD timers (airflow.dag.<dag_id>.<task_id>.duration).",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "Task Duration (s)",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 2,
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      },
+      "id": 6,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trustflow-prom"
+          },
+          "editorMode": "code",
+          "expr": "airflow_task_duration_seconds{quantile=\"0.99\"}",
+          "legendFormat": "{{dag_id}}.{{task_id}}",
+          "range": true,
+          "refId": "A"
+        }
+      ],
+      "title": "Task Execution Duration p99 by Task (Prometheus)",
+      "type": "timeseries",
+      "uid": "ops-prom-task-duration-p99"
+    }
+  ],
+  "preload": false,
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "tags": [
+    "trustflow",
+    "operations",
+    "airflow",
+    "prometheus"
+  ],
+  "templating": {
+    "list": [
+      {
+        "allValue": null,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "description": "Filter warehouse ops panels by NYC TLC trip service.",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Service",
+        "multi": true,
+        "name": "service",
+        "options": [
+          {
+            "selected": true,
+            "text": "All",
+            "value": "$__all"
+          },
+          {
+            "selected": false,
+            "text": "yellow",
+            "value": "yellow"
+          },
+          {
+            "selected": false,
+            "text": "fhvhv",
+            "value": "fhvhv"
+          }
+        ],
+        "query": "yellow,fhvhv",
+        "skipUrlSync": false,
+        "type": "custom"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "utc",
+  "title": "TrustFlow — Pipeline Operations",
+  "uid": "trustflow-pipeline-ops",
+  "version": 1,
+  "weekStart": ""
+}

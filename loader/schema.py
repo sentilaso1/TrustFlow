@@ -165,6 +165,119 @@ def fhv_bases_ddl(dialect: str) -> str:
     return ddl
 
 
+OPS_SCHEMA_NAME = "ops"
+PIPELINE_RUNS_TABLE = f"{OPS_SCHEMA_NAME}.pipeline_runs"
+SERVICE_RUNS_TABLE = f"{OPS_SCHEMA_NAME}.service_runs"
+REJECTIONS_TABLE = f"{OPS_SCHEMA_NAME}.rejections"
+
+PIPELINE_RUNS_COLUMNS: tuple[tuple[str, str, bool], ...] = (
+    ("dag_run_id", "VARCHAR(256)", True),
+    ("dag_id", "VARCHAR(128)", True),
+    ("target", "VARCHAR(16)", True),
+    ("year", "SMALLINT", True),
+    ("month", "SMALLINT", True),
+    ("status", "VARCHAR(32)", True),
+    ("started_at", "TIMESTAMP", True),
+    ("finished_at", "TIMESTAMP", True),
+    ("duration_seconds", "DOUBLE PRECISION", True),
+    ("ingest_seconds", "DOUBLE PRECISION", True),
+    ("transform_seconds", "DOUBLE PRECISION", True),
+    ("load_seconds", "DOUBLE PRECISION", True),
+    ("dbt_build_seconds", "DOUBLE PRECISION", True),
+    ("reconcile_seconds", "DOUBLE PRECISION", True),
+    ("total_input_rows", "BIGINT", True),
+    ("total_accepted_rows", "BIGINT", True),
+    ("total_rejected_rows", "BIGINT", True),
+    ("accept_rate", "DOUBLE PRECISION", True),
+    ("reconciled", "BOOLEAN", True),
+    ("recorded_at", "TIMESTAMP", True),
+)
+
+PIPELINE_RUNS_COLUMN_NAMES: tuple[str, ...] = tuple(name for name, _, _ in PIPELINE_RUNS_COLUMNS)
+
+SERVICE_RUNS_COLUMNS: tuple[tuple[str, str, bool], ...] = (
+    ("dag_run_id", "VARCHAR(256)", True),
+    ("service", "VARCHAR(16)", True),
+    ("input_rows", "BIGINT", True),
+    ("accepted_rows", "BIGINT", True),
+    ("rejected_rows", "BIGINT", True),
+    ("accept_rate", "DOUBLE PRECISION", True),
+    ("rows_loaded", "BIGINT", True),
+    ("fct_trips_rows", "BIGINT", True),
+    ("transform_seconds", "DOUBLE PRECISION", True),
+    ("reconciled", "BOOLEAN", True),
+)
+
+SERVICE_RUNS_COLUMN_NAMES: tuple[str, ...] = tuple(name for name, _, _ in SERVICE_RUNS_COLUMNS)
+
+REJECTIONS_COLUMNS: tuple[tuple[str, str, bool], ...] = (
+    ("dag_run_id", "VARCHAR(256)", True),
+    ("service", "VARCHAR(16)", True),
+    ("year", "SMALLINT", True),
+    ("month", "SMALLINT", True),
+    ("rejection_rule", "VARCHAR(128)", True),
+    ("rows", "BIGINT", True),
+)
+
+REJECTIONS_COLUMN_NAMES: tuple[str, ...] = tuple(name for name, _, _ in REJECTIONS_COLUMNS)
+
+
+def pipeline_runs_ddl(dialect: str) -> str:
+    """Render CREATE TABLE IF NOT EXISTS DDL for ops.pipeline_runs."""
+    validated = validate_dialect(dialect)
+    col_lines = [
+        f"    {name} {sql_type}{' NOT NULL' if not_null else ''}"
+        for name, sql_type, not_null in PIPELINE_RUNS_COLUMNS
+    ]
+    col_lines.append("    PRIMARY KEY (dag_run_id)")
+    body = ",\n".join(col_lines)
+    ddl = f"CREATE TABLE IF NOT EXISTS {PIPELINE_RUNS_TABLE} (\n{body}\n)"
+    if validated == "redshift":
+        ddl += "\nDISTSTYLE ALL\nSORTKEY(year, month, finished_at)"
+    return ddl
+
+
+def service_runs_ddl(dialect: str) -> str:
+    """Render CREATE TABLE IF NOT EXISTS DDL for ops.service_runs."""
+    validated = validate_dialect(dialect)
+    col_lines = [
+        f"    {name} {sql_type}{' NOT NULL' if not_null else ''}"
+        for name, sql_type, not_null in SERVICE_RUNS_COLUMNS
+    ]
+    col_lines.append("    PRIMARY KEY (dag_run_id, service)")
+    body = ",\n".join(col_lines)
+    ddl = f"CREATE TABLE IF NOT EXISTS {SERVICE_RUNS_TABLE} (\n{body}\n)"
+    if validated == "redshift":
+        ddl += "\nDISTSTYLE ALL\nSORTKEY(service, dag_run_id)"
+    return ddl
+
+
+def rejections_ddl(dialect: str) -> str:
+    """Render CREATE TABLE IF NOT EXISTS DDL for ops.rejections."""
+    validated = validate_dialect(dialect)
+    col_lines = [
+        f"    {name} {sql_type}{' NOT NULL' if not_null else ''}"
+        for name, sql_type, not_null in REJECTIONS_COLUMNS
+    ]
+    col_lines.append("    PRIMARY KEY (dag_run_id, service, rejection_rule)")
+    body = ",\n".join(col_lines)
+    ddl = f"CREATE TABLE IF NOT EXISTS {REJECTIONS_TABLE} (\n{body}\n)"
+    if validated == "redshift":
+        ddl += "\nDISTSTYLE ALL\nSORTKEY(year, month, service, rejection_rule)"
+    return ddl
+
+
+def ops_ddl_statements(dialect: str) -> list[str]:
+    """Return ordered idempotent DDL statements for the ops observability schema."""
+    validated = validate_dialect(dialect)
+    return [
+        f"CREATE SCHEMA IF NOT EXISTS {OPS_SCHEMA_NAME}",
+        pipeline_runs_ddl(validated),
+        service_runs_ddl(validated),
+        rejections_ddl(validated),
+    ]
+
+
 def ddl_statements(dialect: str) -> list[str]:
     """Return ordered idempotent DDL statements for the raw warehouse schema."""
     validated = validate_dialect(dialect)
