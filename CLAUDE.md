@@ -7,12 +7,12 @@ TrustFlow: contract-driven AWS pipeline for NYC TLC data. The plan and phases li
 
 ```
 contract/            data contract (rules + sensitivity) and data-dictionary generator
-ingest/              monthly NYC TLC HTTP-to-S3 landing ingestion
+ingest/              monthly NYC TLC HTTP-to-S3 landing ingestion; fhv_bases.py = FHV base reference CSV to the lake
 lambda/landing_check/ S3-event Lambda + tests
 glue/                Glue PySpark job (shares the contract lib)
-loader/              idempotent warehouse loader (Postgres COPY + Redshift Data API)
+loader/              idempotent warehouse loader (Postgres COPY + Redshift Data API); --dataset trips|fhv_bases
 dags/                Airflow DAGs
-dbt/                 dbt star schema (Postgres + Redshift; staging, SCD2 snapshot, incremental fct_trips)
+dbt/                 dbt star schema (Postgres + Redshift; staging, SCD2 snapshot, incremental fct_trips; dim_base SCD2 in SQL + fct_base_monthly_activity from real base filings)
 infra/terraform/     main config; bootstrap/ = state bucket, lock, GitHub OIDC role
 infra/grafana/       dashboards
 scripts/             reconcile, backfill, local job, and dbt fixture helpers

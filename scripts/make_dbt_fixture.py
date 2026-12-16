@@ -213,12 +213,69 @@ def _write_service_partition(
     )
 
 
+_FHV_HEADER: tuple[str, ...] = (
+    "base_license_number",
+    "base_name",
+    "dba",
+    "year",
+    "month",
+    "month_name",
+    "total_dispatched_trips",
+    "total_dispatched_shared_trips",
+    "unique_dispatched_vehicles",
+)
+_MONTH_NAMES: tuple[str, ...] = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+)
+
+
+def write_fhv_base_fixture(lake_root: Path, year: int = 2024) -> int:
+    """Write a made-up reference CSV: 3 bases x 6 months, one of which renames itself in month 4."""
+    import csv
+
+    bases = (
+        ("B90001", "FIXTURE RIDES LLC", "FIXTURE RIDES", None, None),
+        ("B90002", "SAMPLE LIMOUSINE INC", "SAMPLE LIMO", "SAMPLE TRANSPORT GROUP LLC", None),
+        ("B90003", "DEMO DISPATCH CORP", None, None, None),
+    )
+    out = lake_root / "reference" / "fhv_base_monthly" / "fhv_base_monthly.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with out.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle, quoting=csv.QUOTE_ALL)
+        writer.writerow(_FHV_HEADER)
+        for b_idx, (lic, name, dba, new_name, new_dba) in enumerate(bases):
+            for m_idx in range(6):
+                renamed = new_name is not None and m_idx >= 3
+                writer.writerow(
+                    [
+                        lic,
+                        new_name if renamed else name,
+                        new_dba if renamed else (dba or ""),
+                        year,
+                        m_idx + 1,
+                        _MONTH_NAMES[m_idx],
+                        1000 + b_idx * 500 + m_idx * 40,
+                        50 + m_idx * 5,
+                        20 + b_idx * 10 + m_idx,
+                    ]
+                )
+                count += 1
+    return count
+
+
 def write_dbt_fixture(lake_root: Path, year: int = 2024, month: int = 1) -> dict[str, int]:
     """Write deterministic yellow (20 rows) and fhvhv (10 rows) curated lake fixtures."""
     yellow_rows = _build_yellow_rows(year, month)
     fhvhv_rows = _build_fhvhv_rows(year, month)
     _write_service_partition(lake_root, "yellow", year, month, yellow_rows)
     _write_service_partition(lake_root, "fhvhv", year, month, fhvhv_rows)
+    write_fhv_base_fixture(lake_root, year)
     return {"yellow": len(yellow_rows), "fhvhv": len(fhvhv_rows)}
 
 

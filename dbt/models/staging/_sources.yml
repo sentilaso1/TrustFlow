@@ -50,12 +50,28 @@ sources:
             data_tests:
               - not_null
           - name: service
-            description: "TLC service identifier ('yellow' or 'fhvhv')."
+            description: "Loaded dataset: TLC service ('yellow' or 'fhvhv') or the FHV base reference ('fhv_base')."
             data_tests:
               - not_null
               - accepted_values:
-                  values: ["yellow", "fhvhv"]
+                  values: ["yellow", "fhvhv", "fhv_base"]
           - name: status
             description: "Outcome of the load attempt ('SUCCEEDED' or 'FAILED')."
+            data_tests:
+              - not_null
+
+      - name: fhv_base_monthly
+        description: >-
+          Monthly FHV Base Aggregate Report filings (NYC Open Data), one row per base per month.
+          Fully replaced on each load of the reference dataset; carries the base name/DBA as filed
+          in that month, which is the history source for dim_base.
+        columns:
+          - name: base_license_number
+            data_tests:
+              - not_null
+          - name: report_year
+            data_tests:
+              - not_null
+          - name: report_month
             data_tests:
               - not_null

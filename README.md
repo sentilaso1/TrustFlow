@@ -32,6 +32,18 @@ dbt (dbt-redshift): staging -> dimensions (SCD2 via snapshot) -> fct_trips
 CloudWatch metrics/alarms + Grafana dashboards
 ```
 
+## Data model
+
+Two fact tables and their dimensions (dbt, portable across PostgreSQL and Redshift):
+
+- `fct_trips` (grain: one trip) with `dim_zone` (SCD2 from a dbt snapshot), `dim_vendor`, `dim_payment_type`, `dim_date`.
+- `fct_base_monthly_activity` (grain: base x month) with `dim_base` and `dim_date`. `dim_base` is an SCD2 built in SQL
+  from the public NYC FHV Base Aggregate Report, which already carries each base's name and DBA per month, so no
+  snapshot is needed; `mart_base_name_history` lists the bases whose name or DBA changed.
+
+Load the reference file with `python -m ingest.fhv_bases --bucket NAME` (the Socrata API can answer 403 outside
+AWS us-east-1) and `python -m loader --backend postgres|redshift --dataset fhv_bases`.
+
 ## Status
 
 Phase 6 — dbt star schema (fct_trips incremental, dim_zone SCD2)

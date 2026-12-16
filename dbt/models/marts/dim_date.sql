@@ -1,4 +1,4 @@
--- Portable calendar dimension covering 2019-01-01 through 2030-12-31 inclusive.
+-- Portable calendar dimension covering 2015-01-01 through 2030-12-31 inclusive.
 -- 2018-12-30 was a Sunday, so datediff('2018-12-30', date_day, 'day') mod 7 yields
 -- 0 = Sunday, 1 = Monday, ..., 6 = Saturday identically across PostgreSQL and Redshift.
 with digits as (
@@ -27,13 +27,13 @@ day_offsets as (
     cross join digits as hundreds
     cross join digits as tens
     cross join digits as ones
-    where thousands.digit <= 4
+    where thousands.digit <= 5
 ),
 
 date_spine as (
     select
         cast(
-            {{ dbt.dateadd('day', 'day_offset', "cast('2019-01-01' as date)") }}
+            {{ dbt.dateadd('day', 'day_offset', "cast('2015-01-01' as date)") }}
             as date
         ) as date_day
     from day_offsets

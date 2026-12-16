@@ -67,6 +67,10 @@ db-down: ## Stop local PostgreSQL warehouse container
 load-local: ## Load curated month into local PostgreSQL (requires PG_DSN; SERVICE, YEAR, MONTH, LAKE_ROOT)
 	$(PY) -m loader --backend postgres --service $(SERVICE) --year $(YEAR) --month $(MONTH) --lake-root $(LAKE_ROOT)$(if $(RUN_ID), --run-id $(RUN_ID),)
 
+.PHONY: load-bases-local
+load-bases-local: ## Load the FHV base reference CSV into local PostgreSQL (requires PG_DSN; LAKE_ROOT)
+	$(PY) -m loader --backend postgres --dataset fhv_bases --lake-root $(LAKE_ROOT)
+
 .PHONY: dbt-venv
 dbt-venv: ## Create .venv-dbt and install dbt requirements
 	$(PYTHON) -m venv $(DBT_VENV)

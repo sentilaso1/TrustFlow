@@ -12,6 +12,7 @@ with ranked_audit as (
         ) as rn
     from {{ source('raw', 'load_audit') }}
     where status = 'SUCCEEDED'
+      and service in ('yellow', 'fhvhv')
 ),
 
 latest_succeeded_audit as (

@@ -12,6 +12,9 @@ DIALECTS: tuple[Dialect, ...] = ("postgres", "redshift")
 SCHEMA_NAME = "raw"
 TRIPS_TABLE = f"{SCHEMA_NAME}.trips"
 AUDIT_TABLE = f"{SCHEMA_NAME}.load_audit"
+FHV_BASES_TABLE = f"{SCHEMA_NAME}.fhv_base_monthly"
+# raw.load_audit.service is VARCHAR(8), so the reference dataset uses this 8-character tag.
+FHV_BASES_SERVICE = "fhv_base"
 
 _STRING_WIDTHS: dict[str, int] = {
     "service": 8,
@@ -89,6 +92,33 @@ AUDIT_COLUMNS: tuple[tuple[str, str], ...] = (
 
 AUDIT_COLUMN_NAMES: tuple[str, ...] = tuple(name for name, _ in AUDIT_COLUMNS)
 
+# (name, sql type, not null) for the monthly FHV base filings reference table.
+FHV_BASES_COLUMNS: tuple[tuple[str, str, bool], ...] = (
+    ("base_license_number", "VARCHAR(16)", True),
+    ("base_name", "VARCHAR(128)", False),
+    ("dba", "VARCHAR(128)", False),
+    ("report_year", "SMALLINT", True),
+    ("report_month", "SMALLINT", True),
+    ("total_dispatched_trips", "BIGINT", False),
+    ("total_dispatched_shared_trips", "BIGINT", False),
+    ("unique_dispatched_vehicles", "INTEGER", False),
+    ("load_run_id", "VARCHAR(64)", True),
+    ("loaded_at", "TIMESTAMP", True),
+)
+
+FHV_BASES_COLUMN_NAMES: tuple[str, ...] = tuple(name for name, _, _ in FHV_BASES_COLUMNS)
+# Columns present in the source CSV (in file order), excluding the year/month rename and load metadata.
+FHV_BASES_CSV_COLUMN_NAMES: tuple[str, ...] = (
+    "base_license_number",
+    "base_name",
+    "dba",
+    "report_year",
+    "report_month",
+    "total_dispatched_trips",
+    "total_dispatched_shared_trips",
+    "unique_dispatched_vehicles",
+)
+
 
 def trips_ddl(dialect: str) -> str:
     """Render CREATE TABLE IF NOT EXISTS DDL for raw.trips for *dialect*.
@@ -114,6 +144,25 @@ def load_audit_ddl(dialect: str = "postgres") -> str:
     validate_dialect(dialect)
     body = ",\n".join(f"    {name} {col_spec}" for name, col_spec in AUDIT_COLUMNS)
     return f"CREATE TABLE IF NOT EXISTS {AUDIT_TABLE} (\n{body}\n)"
+
+
+def fhv_bases_ddl(dialect: str) -> str:
+    """Render CREATE TABLE IF NOT EXISTS DDL for the small raw.fhv_base_monthly reference table.
+
+    PostgreSQL enforces the primary key; Redshift keeps it as planner metadata and replicates the
+    small table to every node (DISTSTYLE ALL) sorted by the lookup key.
+    """
+    validated = validate_dialect(dialect)
+    col_lines = [
+        f"    {name} {sql_type}{' NOT NULL' if not_null else ''}"
+        for name, sql_type, not_null in FHV_BASES_COLUMNS
+    ]
+    col_lines.append("    PRIMARY KEY (base_license_number, report_year, report_month)")
+    body = ",\n".join(col_lines)
+    ddl = f"CREATE TABLE IF NOT EXISTS {FHV_BASES_TABLE} (\n{body}\n)"
+    if validated == "redshift":
+        ddl += "\nDISTSTYLE ALL\nSORTKEY(base_license_number, report_year, report_month)"
+    return ddl
 
 
 def ddl_statements(dialect: str) -> list[str]:

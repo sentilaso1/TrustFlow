@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -18,11 +20,16 @@ from loader.schema import (
     AUDIT_COLUMN_NAMES,
     AUDIT_TABLE,
     CURATED_STAGE_COLUMNS,
+    FHV_BASES_COLUMN_NAMES,
+    FHV_BASES_CSV_COLUMN_NAMES,
+    FHV_BASES_SERVICE,
+    FHV_BASES_TABLE,
     OTHER_CANONICAL_COLUMN_NAMES,
     SCHEMA_NAME,
     TRIPS_COLUMN_NAMES,
     TRIPS_TABLE,
     ddl_statements,
+    fhv_bases_ddl,
     load_audit_ddl,
 )
 
@@ -36,6 +43,18 @@ COPY_BATCH_SIZE = 65_536
 DEFAULT_POLL_INTERVAL_SECONDS = 1.0
 DEFAULT_POLL_TIMEOUT_SECONDS = 900.0
 MAX_AUDIT_ERROR_LEN = 2000
+FHV_BASES_REL_PATH = "reference/fhv_base_monthly/fhv_base_monthly.csv"
+FHV_BASES_STAGE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("base_license_number", "VARCHAR(16)"),
+    ("base_name", "VARCHAR(128)"),
+    ("dba", "VARCHAR(128)"),
+    ("report_year", "SMALLINT"),
+    ("report_month", "SMALLINT"),
+    ("month_name", "VARCHAR(16)"),
+    ("total_dispatched_trips", "BIGINT"),
+    ("total_dispatched_shared_trips", "BIGINT"),
+    ("unique_dispatched_vehicles", "INTEGER"),
+)
 
 
 class LoadReconciliationError(ValueError):
@@ -374,6 +393,182 @@ def redshift_failed_audit_batch_sql(
     ]
 
 
+# ---------------------------------------------------------------------------
+# Reference dataset: monthly FHV base filings (full replace, not partitioned)
+# ---------------------------------------------------------------------------
+
+
+class ReferenceLoaderBackend(Protocol):
+    """Warehouse backend capable of fully replacing the FHV base reference table."""
+
+    def load_fhv_bases(self, run_id: str, source: str | Path) -> dict[str, Any]:
+        """Replace raw.fhv_base_monthly from *source* in one transaction and audit the load."""
+        ...
+
+
+def load_reference_bases(backend: ReferenceLoaderBackend, run_id: str, source: str | Path) -> dict[str, Any]:
+    """Fully replace raw.fhv_base_monthly from *source* using *backend* and record an audit row."""
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("Invalid run_id; expected a non-empty string.")
+    return backend.load_fhv_bases(run_id.strip(), source)
+
+
+def _opt_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return cleaned or None
+
+
+def _opt_int(value: str | None) -> int | None:
+    cleaned = _opt_text(value)
+    return None if cleaned is None else int(Decimal(cleaned))
+
+
+def read_fhv_bases_csv(path: Path) -> list[tuple[Any, ...]]:
+    """Parse the FHV base CSV into tuples ordered like FHV_BASES_CSV_COLUMN_NAMES.
+
+    Empty strings become NULL; year/month/count columns are cast to integers.
+    """
+    rows: list[tuple[Any, ...]] = []
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for rec in reader:
+            license_no = _opt_text(rec.get("base_license_number"))
+            year = _opt_int(rec.get("year"))
+            month = _opt_int(rec.get("month"))
+            if license_no is None or year is None or month is None:
+                raise ValueError(f"FHV base row is missing license/year/month: {rec!r}")
+            rows.append(
+                (
+                    license_no,
+                    _opt_text(rec.get("base_name")),
+                    _opt_text(rec.get("dba")),
+                    year,
+                    month,
+                    _opt_int(rec.get("total_dispatched_trips")),
+                    _opt_int(rec.get("total_dispatched_shared_trips")),
+                    _opt_int(rec.get("unique_dispatched_vehicles")),
+                )
+            )
+    return rows
+
+
+def redshift_fhv_bases_batch_sql(
+    run_id: str,
+    s3_bucket: str,
+    iam_role_arn: str,
+    started_at: datetime,
+) -> list[str]:
+    """Build the Redshift Data API batch fully replacing raw.fhv_base_monthly from the lake CSV.
+
+    The last statement returns (rows_deleted, rows_loaded, expected_rows) where expected_rows is
+    the number of data rows COPY staged from the file.
+    """
+    bucket = _validate_clean_token(s3_bucket, "s3_bucket", forbid_slash=True)
+    role_arn = _validate_clean_token(iam_role_arn, "iam_role_arn")
+    audit_cols = ", ".join(AUDIT_COLUMN_NAMES)
+    target_cols = ", ".join(FHV_BASES_COLUMN_NAMES)
+    stage_cols = ",\n".join(f"    {name} {sql_type}" for name, sql_type in FHV_BASES_STAGE_COLUMNS)
+    s3_uri = f"s3://{bucket}/{FHV_BASES_REL_PATH}"
+    csv_cols = ",\n    ".join(FHV_BASES_CSV_COLUMN_NAMES)
+    copy_sql = (
+        "COPY stage_fhv_bases (\n    base_license_number, base_name, dba, report_year, report_month,\n"
+        "    month_name, total_dispatched_trips, total_dispatched_shared_trips, unique_dispatched_vehicles\n)\n"
+        f"FROM {_sql_quote(s3_uri)}\nIAM_ROLE {_sql_quote(role_arn)}\nCSV IGNOREHEADER 1 EMPTYASNULL"
+    )
+    count_sql = (
+        "CREATE TEMP TABLE stage_fhv_counts AS\n"
+        "SELECT\n"
+        f"    (SELECT COUNT(*) FROM {FHV_BASES_TABLE})::BIGINT AS rows_deleted,\n"
+        "    (SELECT COUNT(*) FROM stage_fhv_bases)::BIGINT AS expected_rows,\n"
+        "    COALESCE(MAX(report_year * 100 + report_month), 190001)::INTEGER AS max_period\n"
+        "FROM stage_fhv_bases"
+    )
+    insert_sql = (
+        f"INSERT INTO {FHV_BASES_TABLE} ({target_cols})\n"
+        f"SELECT\n    {csv_cols},\n"
+        f"    {_sql_quote(run_id)},\n"
+        f"    {_sql_timestamp(started_at)}\n"
+        "FROM stage_fhv_bases"
+    )
+    audit_sql = (
+        f"INSERT INTO {AUDIT_TABLE} ({audit_cols})\n"
+        "SELECT\n"
+        f"    {_sql_quote(run_id)},\n"
+        f"    {_sql_quote(FHV_BASES_SERVICE)},\n"
+        "    c.max_period / 100,\n"
+        "    c.max_period % 100,\n"
+        "    c.expected_rows,\n"
+        "    c.rows_deleted,\n"
+        f"    (SELECT COUNT(*)::BIGINT FROM {FHV_BASES_TABLE}),\n"
+        "    'SUCCEEDED',\n"
+        f"    {_sql_timestamp(started_at)},\n"
+        "    GETDATE(),\n"
+        "    NULL\n"
+        "FROM stage_fhv_counts AS c"
+    )
+    final_sql = (
+        "SELECT\n"
+        "    c.rows_deleted,\n"
+        f"    (SELECT COUNT(*)::BIGINT FROM {FHV_BASES_TABLE}) AS rows_loaded,\n"
+        "    c.expected_rows\n"
+        "FROM stage_fhv_counts AS c"
+    )
+    return [
+        f"CREATE SCHEMA IF NOT EXISTS {SCHEMA_NAME}",
+        fhv_bases_ddl("redshift"),
+        load_audit_ddl("redshift"),
+        f"CREATE TEMP TABLE stage_fhv_bases (\n{stage_cols}\n)",
+        copy_sql,
+        count_sql,
+        f"DELETE FROM {FHV_BASES_TABLE}",
+        insert_sql,
+        audit_sql,
+        final_sql,
+    ]
+
+
+def redshift_fhv_bases_failure_batch_sql(
+    run_id: str,
+    expected_rows: int,
+    rows_deleted: int,
+    rows_loaded: int,
+    started_at: datetime,
+    finished_at: datetime,
+    error: str,
+    *,
+    clear_table: bool,
+) -> list[str]:
+    """Build SQL recording a FAILED reference load; optionally empties a mismatched table first."""
+    audit_cols = ", ".join(AUDIT_COLUMN_NAMES)
+    failed = (
+        f"INSERT INTO {AUDIT_TABLE} ({audit_cols})\n"
+        "VALUES (\n"
+        f"    {_sql_quote(run_id)},\n"
+        f"    {_sql_quote(FHV_BASES_SERVICE)},\n"
+        "    1900,\n"
+        "    1,\n"
+        f"    {_validate_expected_rows(expected_rows)},\n"
+        f"    {int(rows_deleted)},\n"
+        f"    {int(rows_loaded)},\n"
+        "    'FAILED',\n"
+        f"    {_sql_timestamp(started_at)},\n"
+        f"    {_sql_timestamp(finished_at)},\n"
+        f"    {_sql_quote(error[:MAX_AUDIT_ERROR_LEN])}\n"
+        ")"
+    )
+    stmts = [f"CREATE SCHEMA IF NOT EXISTS {SCHEMA_NAME}", load_audit_ddl("redshift")]
+    if clear_table:
+        stmts.append(f"DELETE FROM {FHV_BASES_TABLE}")
+        stmts.append(
+            f"DELETE FROM {AUDIT_TABLE} WHERE run_id = {_sql_quote(run_id)} "
+            f"AND service = {_sql_quote(FHV_BASES_SERVICE)} AND status = 'SUCCEEDED'"
+        )
+    stmts.append(failed)
+    return stmts
+
+
 class PostgresBackend:
     """Local/CI PostgreSQL warehouse loader using psycopg v3 COPY and pyarrow.dataset."""
 
@@ -546,6 +741,95 @@ class PostgresBackend:
             "status": "SUCCEEDED",
         }
 
+    def load_fhv_bases(self, run_id: str, source: str | Path) -> dict[str, Any]:
+        """Replace raw.fhv_base_monthly from a local CSV in one transaction (COPY) and audit it."""
+        import psycopg
+
+        rows = read_fhv_bases_csv(Path(source))
+        expected_rows = len(rows)
+        if expected_rows == 0:
+            raise ValueError(f"FHV base CSV {source} contains no data rows.")
+        max_year, max_month = max((row[3], row[4]) for row in rows)
+        audit_cols_csv = ", ".join(AUDIT_COLUMN_NAMES)
+        audit_placeholders = ", ".join(["%s"] * len(AUDIT_COLUMN_NAMES))
+        insert_audit_sql = f"INSERT INTO {AUDIT_TABLE} ({audit_cols_csv}) VALUES ({audit_placeholders})"
+        target_cols_csv = ", ".join(FHV_BASES_COLUMN_NAMES)
+
+        with psycopg.connect(self.dsn) as conn:
+            with conn.cursor() as ddl_cur:
+                ddl_cur.execute("SET TIME ZONE 'UTC'")
+                for stmt in ddl_statements("postgres"):
+                    ddl_cur.execute(stmt)
+                ddl_cur.execute(fhv_bases_ddl("postgres"))
+            conn.commit()
+
+            started_at = _utc_now_naive()
+            rows_deleted = 0
+            rows_loaded = 0
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SET TIME ZONE 'UTC'")
+                    cur.execute(f"DELETE FROM {FHV_BASES_TABLE}")
+                    rows_deleted = max(0, int(cur.rowcount))
+                    with cur.copy(f"COPY {FHV_BASES_TABLE} ({target_cols_csv}) FROM STDIN") as copy:
+                        for row in rows:
+                            copy.write_row((*row, run_id, started_at))
+                    cur.execute(f"SELECT COUNT(*) FROM {FHV_BASES_TABLE}")
+                    fetched = cur.fetchone()
+                    rows_loaded = int(fetched[0]) if fetched is not None else 0
+                    if rows_loaded != expected_rows:
+                        raise LoadReconciliationError(
+                            f"FHV base reconciliation failed: expected_rows={expected_rows}, "
+                            f"rows_loaded={rows_loaded}."
+                        )
+                    cur.execute(
+                        insert_audit_sql,
+                        (
+                            run_id,
+                            FHV_BASES_SERVICE,
+                            max_year,
+                            max_month,
+                            expected_rows,
+                            rows_deleted,
+                            rows_loaded,
+                            "SUCCEEDED",
+                            started_at,
+                            _utc_now_naive(),
+                            None,
+                        ),
+                    )
+                conn.commit()
+            except Exception as exc:
+                conn.rollback()
+                with conn.cursor() as audit_cur:
+                    audit_cur.execute(
+                        insert_audit_sql,
+                        (
+                            run_id,
+                            FHV_BASES_SERVICE,
+                            max_year,
+                            max_month,
+                            expected_rows,
+                            rows_deleted,
+                            rows_loaded,
+                            "FAILED",
+                            started_at,
+                            _utc_now_naive(),
+                            str(exc)[:MAX_AUDIT_ERROR_LEN],
+                        ),
+                    )
+                conn.commit()
+                raise
+
+        return {
+            "service": FHV_BASES_SERVICE,
+            "run_id": run_id,
+            "expected_rows": expected_rows,
+            "rows_deleted": rows_deleted,
+            "rows_loaded": rows_loaded,
+            "status": "SUCCEEDED",
+        }
+
 
 def _extract_int_cell(cell: Mapping[str, Any], label: str) -> int:
     if "longValue" in cell:
@@ -701,6 +985,57 @@ class RedshiftDataApiBackend:
             "status": "SUCCEEDED",
         }
 
+    def load_fhv_bases(self, run_id: str, source: str | Path = FHV_BASES_REL_PATH) -> dict[str, Any]:
+        """Replace raw.fhv_base_monthly from the lake CSV via COPY (*source* is informational)."""
+        started_at = _utc_now_naive()
+        sqls = redshift_fhv_bases_batch_sql(run_id, self.s3_bucket, self.iam_role_arn, started_at)
+        try:
+            statement_id, desc = self._execute_batch(sqls)
+        except Exception as exc:
+            self._execute_batch(
+                redshift_fhv_bases_failure_batch_sql(
+                    run_id, 0, 0, 0, started_at, _utc_now_naive(), str(exc), clear_table=False
+                )
+            )
+            raise
+
+        result_id = statement_id
+        for sub in reversed(desc.get("SubStatements") or []):
+            if isinstance(sub, Mapping) and sub.get("HasResultSet") and "Id" in sub:
+                result_id = str(sub["Id"])
+                break
+        records = self._get_client().get_statement_result(Id=result_id).get("Records") or []
+        if not records or len(records[0]) < 3:
+            raise RedshiftDataApiError(f"Redshift Data API result {result_id!r} did not return 3 counts.")
+        rows_deleted = _extract_int_cell(records[0][0], "rows_deleted")
+        rows_loaded = _extract_int_cell(records[0][1], "rows_loaded")
+        expected_rows = _extract_int_cell(records[0][2], "expected_rows")
+        if rows_loaded != expected_rows or expected_rows == 0:
+            err = LoadReconciliationError(
+                f"FHV base reconciliation failed: expected_rows={expected_rows}, rows_loaded={rows_loaded}."
+            )
+            self._execute_batch(
+                redshift_fhv_bases_failure_batch_sql(
+                    run_id,
+                    expected_rows,
+                    rows_deleted,
+                    rows_loaded,
+                    started_at,
+                    _utc_now_naive(),
+                    str(err),
+                    clear_table=True,
+                )
+            )
+            raise err
+        return {
+            "service": FHV_BASES_SERVICE,
+            "run_id": run_id,
+            "expected_rows": expected_rows,
+            "rows_deleted": rows_deleted,
+            "rows_loaded": rows_loaded,
+            "status": "SUCCEEDED",
+        }
+
 
 def load_month(backend: LoaderBackend, args: LoadArgs, expected_rows: int) -> dict[str, Any]:
     """Load one (service, year, month) partition using *backend* and reconcile against *expected_rows*."""
@@ -729,20 +1064,23 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Target warehouse backend ('postgres' or 'redshift').",
     )
     parser.add_argument(
+        "--dataset",
+        choices=("trips", "fhv_bases"),
+        default="trips",
+        help="Dataset to load: curated trips (default; needs --service/--year/--month) or the FHV base reference.",
+    )
+    parser.add_argument(
         "--service",
-        required=True,
         choices=SERVICES,
         help="TLC service identifier ('yellow' or 'fhvhv').",
     )
     parser.add_argument(
         "--year",
-        required=True,
         type=int,
         help="Target four-digit partition year (e.g. 2024).",
     )
     parser.add_argument(
         "--month",
-        required=True,
         type=int,
         choices=range(1, 13),
         metavar="{1..12}",
@@ -770,6 +1108,32 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _main_fhv_bases(parser: argparse.ArgumentParser, parsed: argparse.Namespace, run_id: str) -> int:
+    """Load the FHV base reference dataset (full replace) and print the result."""
+    if parsed.backend == "postgres":
+        if parsed.bucket is not None:
+            parser.error("--bucket cannot be used with --backend postgres; pass --lake-root instead.")
+        lake_root = parsed.lake_root if parsed.lake_root is not None else DEFAULT_LAKE_ROOT
+        csv_path = Path(lake_root).resolve().joinpath(*FHV_BASES_REL_PATH.split("/"))
+        if not csv_path.is_file():
+            raise FileNotFoundError(f"FHV base CSV not found: {csv_path}")
+        pg_backend = PostgresBackend(dsn=_require_env("PG_DSN"), lake_root=lake_root)
+        result = load_reference_bases(pg_backend, run_id, csv_path)
+    else:
+        if parsed.lake_root is not None:
+            parser.error("--lake-root cannot be used with --backend redshift; pass --bucket instead.")
+        bucket = (parsed.bucket or "").strip() or _require_env("DATA_LAKE_BUCKET")
+        rs_backend = RedshiftDataApiBackend(
+            workgroup=_require_env("REDSHIFT_WORKGROUP"),
+            database=_require_env("REDSHIFT_DATABASE"),
+            iam_role_arn=_require_env("REDSHIFT_COPY_ROLE_ARN"),
+            s3_bucket=bucket,
+        )
+        result = load_reference_bases(rs_backend, run_id, FHV_BASES_REL_PATH)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for loading and reconciling one curated monthly partition."""
     parser = _build_parser()
@@ -778,6 +1142,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     from glue.storage import LocalStorage, S3Storage
 
     run_id = (parsed.run_id or "").strip() or str(uuid.uuid4())
+
+    if parsed.dataset == "fhv_bases":
+        return _main_fhv_bases(parser, parsed, run_id)
+
+    if parsed.service is None or parsed.year is None or parsed.month is None:
+        parser.error("--service, --year and --month are required for --dataset trips.")
     load_args = LoadArgs(
         service=parsed.service,
         year=parsed.year,

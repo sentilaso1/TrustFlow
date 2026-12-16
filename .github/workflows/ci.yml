@@ -88,6 +88,7 @@ jobs:
       - run: python scripts/make_dbt_fixture.py --lake-root /tmp/lake
       - run: python -m loader --backend postgres --service yellow --year 2024 --month 1 --lake-root /tmp/lake
       - run: python -m loader --backend postgres --service fhvhv --year 2024 --month 1 --lake-root /tmp/lake
+      - run: python -m loader --backend postgres --dataset fhv_bases --lake-root /tmp/lake
       - run: >-
           dbt seed --target postgres --profiles-dir dbt --project-dir dbt &&
           dbt snapshot --target postgres --profiles-dir dbt --project-dir dbt &&

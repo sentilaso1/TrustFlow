@@ -80,3 +80,18 @@ models:
           - not_null
       - name: dbt_valid_to
         description: "Snapshot validity end timestamp (NULL when active)."
+
+  - name: stg_fhv_base_monthly
+    description: >-
+      Typed view over raw.fhv_base_monthly: trims base_license_number, base_name and dba, turns an
+      empty dba into NULL, and derives month_start (first day of the filing month) portably from
+      report_year and report_month.
+    columns:
+      - name: base_license_number
+        description: "TLC base license number (natural key with month_start)."
+        data_tests:
+          - not_null
+      - name: month_start
+        description: "First calendar day of the filing month."
+        data_tests:
+          - not_null

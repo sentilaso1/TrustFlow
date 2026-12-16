@@ -38,7 +38,7 @@ models:
           - not_null
 
   - name: dim_date
-    description: "Calendar date dimension covering 2019-01-01 through 2030-12-31 built without dialect-specific series generators."
+    description: "Calendar date dimension covering 2015-01-01 through 2030-12-31 built without dialect-specific series generators."
     columns:
       - name: date_day
         description: "Calendar date primary key."
@@ -237,6 +237,104 @@ models:
       - name: avg_trip_duration_minutes
         description: "Mean trip duration in minutes."
 
+  - name: dim_base
+    description: >-
+      SCD Type 2 for-hire base dimension built in SQL from the monthly base filings (gaps-and-islands
+      over lag + running sum), not from a dbt snapshot: unlike dim_zone, this source already carries
+      its own history, so the first version of a base starts at its first filing month rather than
+      being backdated to 1900-01-01. Consecutive months with identical (base_name, dba) form one
+      version; months a base did not file are not changes. valid_to is the first month of the next
+      version (9999-12-31 for the current one), so joins use the half-open interval [valid_from, valid_to).
+    columns:
+      - name: base_sk
+        description: "Surrogate primary key hashed from base_license_number and valid_from."
+        data_tests:
+          - unique
+          - not_null
+      - name: base_license_number
+        description: "TLC base license number (natural key)."
+        data_tests:
+          - not_null
+      - name: base_name
+        description: "Registered base name in this version."
+      - name: dba
+        description: "Doing-business-as name in this version (NULL when none)."
+      - name: version_number
+        description: "1-based version counter per base."
+        data_tests:
+          - not_null
+      - name: valid_from
+        description: "Inclusive first filing month (month_start) of this version."
+        data_tests:
+          - not_null
+      - name: valid_to
+        description: "Exclusive end: first month of the next version, 9999-12-31 when current."
+        data_tests:
+          - not_null
+      - name: is_current
+        description: "True for the latest version of the base."
+        data_tests:
+          - not_null
+
+  - name: fct_base_monthly_activity
+    description: >-
+      Fact table at grain base x filing month with dispatched trips, shared trips and vehicles,
+      joined as-of to the dim_base version in force for that month.
+    columns:
+      - name: base_sk
+        description: "Foreign key to dim_base.base_sk (version valid for month_start)."
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_base')
+              field: base_sk
+      - name: base_license_number
+        description: "TLC base license number."
+        data_tests:
+          - not_null
+      - name: month_start
+        description: "First day of the filing month; foreign key to dim_date.date_day."
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_day
+      - name: report_year
+        description: "Filing year."
+        data_tests:
+          - not_null
+      - name: report_month
+        description: "Filing month (1..12)."
+        data_tests:
+          - not_null
+      - name: total_dispatched_trips
+        description: "Trips dispatched by the base in the month."
+      - name: total_dispatched_shared_trips
+        description: "Shared trips dispatched in the month."
+      - name: unique_dispatched_vehicles
+        description: "Distinct vehicles dispatched in the month."
+      - name: trips_per_vehicle
+        description: "total_dispatched_trips / unique_dispatched_vehicles; NULL when vehicles is NULL or 0."
+
+  - name: mart_base_name_history
+    description: >-
+      One row per base that changed its name or DBA: previous and current names and the month the
+      current version took effect.
+    columns:
+      - name: base_license_number
+        description: "TLC base license number (one row per base)."
+        data_tests:
+          - unique
+          - not_null
+      - name: change_month
+        description: "First filing month of the current version."
+        data_tests:
+          - not_null
+      - name: version_count
+        description: "Number of versions the base has had (always > 1 here)."
+        data_tests:
+          - not_null
+
 unit_tests:
   - name: fixture_dim_zone_scd2_logic
     description: >-
@@ -289,3 +387,26 @@ unit_tests:
           valid_from: "1900-01-01 00:00:00"
           valid_to: "9999-12-31 00:00:00"
           is_current: true
+
+  - name: fixture_dim_base_scd2_versions
+    description: >-
+      Fixture-based unit test with made-up data (not real filings). Base A files 3 months under its
+      original name, 2 months under a new name, skips one month, then files the new name again: the
+      gap is not a change, so exactly 2 versions. Base B never changes: exactly 1 version.
+    model: dim_base
+    given:
+      - input: ref('stg_fhv_base_monthly')
+        rows:
+          - {base_license_number: "A00001", base_name: "OLD NAME LLC", dba: "OLD DBA", month_start: "2024-01-01"}
+          - {base_license_number: "A00001", base_name: "OLD NAME LLC", dba: "OLD DBA", month_start: "2024-02-01"}
+          - {base_license_number: "A00001", base_name: "OLD NAME LLC", dba: "OLD DBA", month_start: "2024-03-01"}
+          - {base_license_number: "A00001", base_name: "NEW NAME INC", dba: null, month_start: "2024-04-01"}
+          - {base_license_number: "A00001", base_name: "NEW NAME INC", dba: null, month_start: "2024-05-01"}
+          - {base_license_number: "A00001", base_name: "NEW NAME INC", dba: null, month_start: "2024-07-01"}
+          - {base_license_number: "B00002", base_name: "STEADY CARS", dba: "STEADY", month_start: "2024-01-01"}
+          - {base_license_number: "B00002", base_name: "STEADY CARS", dba: "STEADY", month_start: "2024-02-01"}
+    expect:
+      rows:
+        - {base_license_number: "A00001", base_name: "OLD NAME LLC", dba: "OLD DBA", version_number: 1, valid_from: "2024-01-01", valid_to: "2024-04-01", is_current: false}
+        - {base_license_number: "A00001", base_name: "NEW NAME INC", dba: null, version_number: 2, valid_from: "2024-04-01", valid_to: "9999-12-31", is_current: true}
+        - {base_license_number: "B00002", base_name: "STEADY CARS", dba: "STEADY", version_number: 1, valid_from: "2024-01-01", valid_to: "9999-12-31", is_current: true}

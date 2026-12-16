@@ -54,7 +54,7 @@ resource "aws_security_group" "redshift" {
   }
 }
 
-# Role the warehouse assumes for COPY from the curated zone: read-only.
+# Role the warehouse assumes for COPY from the curated and reference zones: read-only.
 data "aws_iam_policy_document" "redshift_trust" {
   statement {
     effect  = "Allow"
@@ -81,10 +81,13 @@ resource "aws_iam_role" "redshift_copy" {
 
 data "aws_iam_policy_document" "redshift_copy" {
   statement {
-    sid       = "ReadCurated"
+    sid       = "ReadCuratedAndReference"
     effect    = "Allow"
     actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.lake.arn}/curated/*"]
+    resources = [
+      "${aws_s3_bucket.lake.arn}/curated/*",
+      "${aws_s3_bucket.lake.arn}/reference/*",
+    ]
   }
 
   statement {
@@ -96,7 +99,7 @@ data "aws_iam_policy_document" "redshift_copy" {
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = ["curated/*", "curated"]
+      values   = ["curated/*", "curated", "reference/*", "reference"]
     }
   }
 }
