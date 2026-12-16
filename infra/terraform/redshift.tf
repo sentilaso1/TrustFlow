@@ -81,9 +81,9 @@ resource "aws_iam_role" "redshift_copy" {
 
 data "aws_iam_policy_document" "redshift_copy" {
   statement {
-    sid       = "ReadCuratedAndReference"
-    effect    = "Allow"
-    actions   = ["s3:GetObject"]
+    sid     = "ReadCuratedAndReference"
+    effect  = "Allow"
+    actions = ["s3:GetObject"]
     resources = [
       "${aws_s3_bucket.lake.arn}/curated/*",
       "${aws_s3_bucket.lake.arn}/reference/*",
