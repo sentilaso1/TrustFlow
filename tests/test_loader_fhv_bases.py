@@ -42,7 +42,7 @@ def test_redshift_batch_copies_reference_csv() -> None:
     copy_sql = next(s for s in sqls if s.startswith("COPY"))
     assert "'s3://my-lake/reference/fhv_base_monthly/fhv_base_monthly.csv'" in copy_sql
     assert "CSV IGNOREHEADER 1 EMPTYASNULL" in copy_sql
-    assert any(s == "DELETE FROM raw.fhv_base_monthly" for s in sqls)
+    assert any(s == "DELETE FROM \"raw\".fhv_base_monthly" for s in sqls)
 
 
 @pytest.mark.postgres

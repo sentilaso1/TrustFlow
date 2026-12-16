@@ -513,7 +513,7 @@ def run_dbt_for_target(
         run_dbt(["seed"], target=dbt_target, log=active_log)
         run_dbt(["snapshot"], target=dbt_target, log=active_log)
         run_dbt(
-            ["build", "-s", "stg_zones", "dim_zone", "dim_vendor", "dim_payment_type", "dim_date"],
+            ["build", "--indirect-selection", "cautious", "-s", "stg_zones", "dim_zone", "dim_vendor", "dim_payment_type", "dim_date"],
             target=dbt_target,
             log=active_log,
         )
@@ -542,7 +542,7 @@ def _reconcile_marts_postgres(
             fct_count = int(fct_row[0]) if fct_row is not None else 0
 
             cur.execute(
-                "SELECT rows_loaded FROM raw.load_audit "
+                "SELECT rows_loaded FROM \"raw\".load_audit "
                 "WHERE service = %s AND source_year = %s AND source_month = %s AND status = 'SUCCEEDED' "
                 "ORDER BY finished_at DESC, started_at DESC LIMIT 1",
                 (svc, year, month),
@@ -623,7 +623,7 @@ def _reconcile_marts_redshift(
             f"WHERE service = {quoted_svc} AND source_year = {int(year)} AND source_month = {int(month)}"
         )
         audit_sql = (
-            "SELECT rows_loaded::BIGINT FROM raw.load_audit "
+            "SELECT rows_loaded::BIGINT FROM \"raw\".load_audit "
             f"WHERE service = {quoted_svc} AND source_year = {int(year)} AND source_month = {int(month)} "
             "AND status = 'SUCCEEDED' "
             "ORDER BY finished_at DESC, started_at DESC LIMIT 1"

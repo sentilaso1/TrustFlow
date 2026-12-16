@@ -152,8 +152,8 @@ def test_contract_ddl_columns_and_dialect_differences() -> None:
         assert len(stmts) == 3
         schema_sql, trips_sql, audit_sql = stmts
 
-        assert schema_sql == "CREATE SCHEMA IF NOT EXISTS raw"
-        assert "CREATE TABLE IF NOT EXISTS raw.trips" in trips_sql
+        assert schema_sql == "CREATE SCHEMA IF NOT EXISTS \"raw\""
+        assert "CREATE TABLE IF NOT EXISTS \"raw\".trips" in trips_sql
         assert "trip_key VARCHAR(64) NOT NULL" in trips_sql
         assert "pickup_date DATE NOT NULL" in trips_sql
         assert "source_year SMALLINT NOT NULL" in trips_sql
@@ -164,7 +164,7 @@ def test_contract_ddl_columns_and_dialect_differences() -> None:
         for col_name, sql_type in expected_types.items():
             assert f"{col_name} {sql_type}" in trips_sql
 
-        assert "CREATE TABLE IF NOT EXISTS raw.load_audit" in audit_sql
+        assert "CREATE TABLE IF NOT EXISTS \"raw\".load_audit" in audit_sql
         for audit_col in AUDIT_COLUMN_NAMES:
             assert audit_col in audit_sql
         assert "error VARCHAR(2000) NULL" in audit_sql
@@ -205,12 +205,12 @@ def test_redshift_batch_sql_for_yellow_2024_01() -> None:
     assert f"IAM_ROLE '{TEST_ROLE_ARN}'" in copy_sql
     assert "FORMAT AS PARQUET" in copy_sql
 
-    delete_sql = next(stmt for stmt in sqls if stmt.startswith("DELETE FROM raw.trips"))
+    delete_sql = next(stmt for stmt in sqls if stmt.startswith("DELETE FROM \"raw\".trips"))
     assert "service = 'yellow'" in delete_sql
     assert "source_year = 2024" in delete_sql
     assert "source_month = 1" in delete_sql
 
-    insert_sql = next(stmt for stmt in sqls if stmt.startswith("INSERT INTO raw.trips"))
+    insert_sql = next(stmt for stmt in sqls if stmt.startswith("INSERT INTO \"raw\".trips"))
     assert "DATE(pickup_ts) AS pickup_date" in insert_sql
     for trip_col in TRIPS_COLUMN_NAMES:
         assert trip_col in insert_sql
@@ -273,15 +273,15 @@ def test_redshift_backend_mismatch_runs_compensating_delete_and_failed_audit() -
     assert len(fake.batch_calls) == 2
     comp_sqls = fake.batch_calls[1]["Sqls"]
     assert any(
-        "DELETE FROM raw.trips" in stmt
+        "DELETE FROM \"raw\".trips" in stmt
         and "service = 'yellow'" in stmt
         and "source_year = 2024" in stmt
         and "source_month = 1" in stmt
         for stmt in comp_sqls
     )
-    assert any("DELETE FROM raw.load_audit" in stmt and "run_id = 'run-rs-mismatch'" in stmt for stmt in comp_sqls)
+    assert any("DELETE FROM \"raw\".load_audit" in stmt and "run_id = 'run-rs-mismatch'" in stmt for stmt in comp_sqls)
     assert any(
-        "INSERT INTO raw.load_audit" in stmt
+        "INSERT INTO \"raw\".load_audit" in stmt
         and "'FAILED'" in stmt
         and "expected_rows=12, rows_loaded=9" in stmt
         for stmt in comp_sqls
@@ -308,7 +308,7 @@ def test_redshift_backend_failed_statement_records_failed_audit_and_raises() -> 
 
     assert len(fake.batch_calls) == 2
     audit_batch = fake.batch_calls[1]["Sqls"]
-    assert any("INSERT INTO raw.load_audit" in stmt and "'FAILED'" in stmt for stmt in audit_batch)
+    assert any("INSERT INTO \"raw\".load_audit" in stmt and "'FAILED'" in stmt for stmt in audit_batch)
 
 
 def test_read_expected_rows_and_load_args_validation(tmp_path: Path) -> None:

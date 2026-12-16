@@ -82,6 +82,9 @@ def trustflow_reference() -> None:
         run_dbt(
             [
                 "build",
+                # Skip relationship tests whose other parent (a fact) is not built yet.
+                "--indirect-selection",
+                "cautious",
                 "-s",
                 "stg_zones",
                 "dim_zone",
@@ -99,9 +102,25 @@ def trustflow_reference() -> None:
         ensure_repo_on_sys_path()
         target = str(spec["target"])
         if target == "aws":
+            import boto3
+            from botocore.exceptions import ClientError
+
             from ingest.fhv_bases import upload
 
-            return upload(get_lake_bucket())
+            bucket = get_lake_bucket()
+            refresh = bool((get_current_context()["dag_run"].conf or {}).get("refresh_fhv_bases", False))
+            if not refresh:
+                # The Socrata API refuses requests from some regions (HTTP 403), so an object
+                # staged earlier (e.g. from AWS CloudShell) is reused unless a refresh is asked for.
+                try:
+                    head = boto3.client("s3").head_object(Bucket=bucket, Key=FHV_BASES_REL_PATH)
+                except ClientError as exc:
+                    if exc.response.get("Error", {}).get("Code") not in ("404", "NoSuchKey", "NotFound"):
+                        raise
+                else:
+                    logger.info("Reusing staged FHV base CSV s3://%s/%s.", bucket, FHV_BASES_REL_PATH)
+                    return {"bytes": int(head["ContentLength"]), "path": FHV_BASES_REL_PATH, "status": "S3_READY"}
+            return upload(bucket)
 
         lake_root = get_local_lake_root()
         csv_path = lake_root.joinpath(*FHV_BASES_REL_PATH.split("/"))
@@ -148,7 +167,11 @@ def trustflow_reference() -> None:
     @task(task_id="dbt_build_fhv_bases", execution_timeout=timedelta(minutes=30))
     def dbt_build_fhv_bases(spec: Mapping[str, str]) -> dict[str, str]:
         dbt_target = str(spec["dbt_target"])
-        run_dbt(["build", "-s", "staging.stg_fhv_base_monthly+"], target=dbt_target, log=logger)
+        run_dbt(
+            ["build", "--indirect-selection", "cautious", "-s", "staging.stg_fhv_base_monthly+"],
+            target=dbt_target,
+            log=logger,
+        )
         return {"dbt_target": dbt_target, "selector": "staging.stg_fhv_base_monthly+", "status": "SUCCEEDED"}
 
     spec = resolve_target()

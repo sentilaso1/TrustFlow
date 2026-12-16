@@ -9,7 +9,8 @@ from contract.trip_contract import CANONICAL_COLUMNS
 Dialect = Literal["postgres", "redshift"]
 DIALECTS: tuple[Dialect, ...] = ("postgres", "redshift")
 
-SCHEMA_NAME = "raw"
+# RAW is a reserved word in Redshift, so the schema is always written as a quoted identifier.
+SCHEMA_NAME = "\"raw\""
 TRIPS_TABLE = f"{SCHEMA_NAME}.trips"
 AUDIT_TABLE = f"{SCHEMA_NAME}.load_audit"
 FHV_BASES_TABLE = f"{SCHEMA_NAME}.fhv_base_monthly"
