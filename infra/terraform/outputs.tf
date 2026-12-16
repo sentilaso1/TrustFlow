@@ -47,3 +47,18 @@ output "quarantine_table" {
   description = "Glue table over the quarantined trips zone."
   value       = aws_glue_catalog_table.quarantine_trips.name
 }
+
+output "redshift_workgroup_name" {
+  description = "Redshift Serverless workgroup name (null when disabled)."
+  value       = one(aws_redshiftserverless_workgroup.this[*].workgroup_name)
+}
+
+output "redshift_database" {
+  description = "Redshift database name (null when disabled)."
+  value       = one(aws_redshiftserverless_namespace.this[*].db_name)
+}
+
+output "redshift_copy_role_arn" {
+  description = "IAM role Redshift assumes to COPY from curated/ (null when disabled)."
+  value       = one(aws_iam_role.redshift_copy[*].arn)
+}

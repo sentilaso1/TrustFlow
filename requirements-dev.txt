@@ -4,6 +4,7 @@ pyspark==3.5.2
 pyarrow==17.0.0
 boto3==1.35.36
 moto[s3,awslambda]==5.0.16
+psycopg[binary]==3.2.3
 pytest==8.3.3
 ruff==0.6.9
 pre-commit==3.8.0

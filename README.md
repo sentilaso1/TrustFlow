@@ -34,7 +34,7 @@ CloudWatch metrics/alarms + Grafana dashboards
 
 ## Status
 
-Phase 4 — Glue ETL job
+Phase 5 — warehouse loader (Postgres local, Redshift via Data API)
 
 ### Cost guardrails
 

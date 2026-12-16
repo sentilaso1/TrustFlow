@@ -53,6 +53,18 @@ glue-artifacts: ## Build deterministic Glue artifacts under dist/glue/
 job-local: ## Run Glue ETL job locally (SERVICE, YEAR, MONTH, LAKE_ROOT, optional RUN_ID)
 	SPARK_DRIVER_MEMORY="$(SPARK_DRIVER_MEMORY)" $(PY) scripts/run_job_local.py --service $(SERVICE) --year $(YEAR) --month $(MONTH) --lake-root $(LAKE_ROOT)$(if $(RUN_ID), --run-id $(RUN_ID),)
 
+.PHONY: db-up
+db-up: ## Start local PostgreSQL warehouse container
+	docker compose -f infra/docker-compose.yml up -d postgres
+
+.PHONY: db-down
+db-down: ## Stop local PostgreSQL warehouse container
+	docker compose -f infra/docker-compose.yml down
+
+.PHONY: load-local
+load-local: ## Load curated month into local PostgreSQL (requires PG_DSN; SERVICE, YEAR, MONTH, LAKE_ROOT)
+	$(PY) -m loader --backend postgres --service $(SERVICE) --year $(YEAR) --month $(MONTH) --lake-root $(LAKE_ROOT)$(if $(RUN_ID), --run-id $(RUN_ID),)
+
 .PHONY: fmt
 fmt: ## Format with ruff
 	$(BIN)/ruff format .

@@ -212,6 +212,84 @@ data "aws_iam_policy_document" "deployer" {
     resources = ["*"]
   }
 
+  # Redshift Serverless (optional warehouse). Namespace, workgroup and usage-limit support
+  # resource-level permissions; Describe/List-style calls and usage limits can be evaluated
+  # without a resource ARN, so Get/List actions are allowed on "*" below.
+  statement {
+    sid     = "RedshiftServerlessProject"
+    effect  = "Allow"
+    actions = ["redshift-serverless:*"]
+    resources = [
+      "arn:${local.partition}:redshift-serverless:${var.region}:${local.account_id}:namespace/*",
+      "arn:${local.partition}:redshift-serverless:${var.region}:${local.account_id}:workgroup/*",
+      "arn:${local.partition}:redshift-serverless:${var.region}:${local.account_id}:usagelimit/*",
+    ]
+  }
+
+  # Read-only calls that the service does not scope to a resource.
+  statement {
+    sid    = "RedshiftServerlessRead"
+    effect = "Allow"
+    actions = [
+      "redshift-serverless:ListNamespaces",
+      "redshift-serverless:ListWorkgroups",
+      "redshift-serverless:ListUsageLimits",
+      "redshift-serverless:ListTagsForResource",
+    ]
+    resources = ["*"]
+  }
+
+  # The workgroup lives in the default VPC; Terraform needs to read it. Read-only.
+  statement {
+    sid       = "Ec2DescribeNetwork"
+    effect    = "Allow"
+    actions   = ["ec2:Describe*"]
+    resources = ["*"]
+  }
+
+  # Security groups cannot be limited to a VPC by condition, so creation requires the
+  # project tag in the request and changes/deletes require it on the existing group.
+  statement {
+    sid       = "Ec2CreateTaggedSecurityGroup"
+    effect    = "Allow"
+    actions   = ["ec2:CreateSecurityGroup"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Project"
+      values   = [var.project]
+    }
+  }
+
+  # Tagging is only allowed as part of creating a security group.
+  statement {
+    sid       = "Ec2TagOnCreate"
+    effect    = "Allow"
+    actions   = ["ec2:CreateTags"]
+    resources = ["arn:${local.partition}:ec2:${var.region}:${local.account_id}:security-group/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:CreateAction"
+      values   = ["CreateSecurityGroup"]
+    }
+  }
+
+  statement {
+    sid    = "Ec2ManageTaggedSecurityGroup"
+    effect = "Allow"
+    actions = [
+      "ec2:DeleteSecurityGroup",
+      "ec2:AuthorizeSecurityGroupEgress",
+      "ec2:RevokeSecurityGroupEgress",
+    ]
+    resources = ["arn:${local.partition}:ec2:${var.region}:${local.account_id}:security-group/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Project"
+      values   = [var.project]
+    }
+  }
+
   statement {
     sid       = "WhoAmI"
     effect    = "Allow"

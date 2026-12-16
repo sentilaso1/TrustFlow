@@ -51,3 +51,48 @@ variable "glue_artifacts_dir" {
   type        = string
   default     = null
 }
+
+variable "enable_redshift" {
+  description = "Create the Redshift Serverless namespace/workgroup. Off by default; enable only for a real load and destroy right after."
+  type        = bool
+  default     = false
+}
+
+variable "redshift_database" {
+  description = "Initial database name in the Redshift Serverless namespace."
+  type        = string
+  default     = "trustflow"
+}
+
+variable "redshift_base_rpu" {
+  description = "Baseline Redshift Serverless capacity in RPUs."
+  type        = number
+  default     = 8
+
+  validation {
+    condition     = var.redshift_base_rpu >= 4
+    error_message = "redshift_base_rpu must be at least 4."
+  }
+}
+
+variable "redshift_max_rpu" {
+  description = "Upper bound on autoscaled RPUs; caps the cost of a single heavy query."
+  type        = number
+  default     = 8
+
+  validation {
+    condition     = var.redshift_max_rpu >= 4
+    error_message = "redshift_max_rpu must be at least 4."
+  }
+}
+
+variable "redshift_daily_rpu_hours_limit" {
+  description = "Daily RPU-hours budget; compute is deactivated when it is exceeded."
+  type        = number
+  default     = 4
+
+  validation {
+    condition     = var.redshift_daily_rpu_hours_limit >= 1
+    error_message = "redshift_daily_rpu_hours_limit must be at least 1."
+  }
+}
