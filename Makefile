@@ -8,15 +8,22 @@ PYTHON ?= python
 PY     := $(if $(wildcard $(VENV)),$(BIN)/python,$(PYTHON))
 SPARK_DRIVER_MEMORY ?= 4g
 SERVICE   ?= yellow
+SERVICES  ?= both
+TARGET    ?= local
 YEAR      ?= 2024
 MONTH     ?= 1
+MONTHS    ?= [1,2,3,4,5,6,7,8,9,10,11,12]
 LAKE_ROOT ?= data/lake
+
+COMPOSE_ENV := $(if $(wildcard .env),--env-file .env,)
+COMPOSE     := docker compose $(COMPOSE_ENV) -f infra/docker-compose.yml
+RUN_SERVICE  = $(if $(filter command line,$(origin SERVICE)),$(SERVICE),$(SERVICES))
 
 .DEFAULT_GOAL := help
 
 .PHONY: help
 help: ## Show this help
-	@grep -E '^[a-z_-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9_-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-15s %s\n", $$1, $$2}'
 
 .PHONY: venv
 venv: ## Create .venv and install dev requirements
@@ -57,11 +64,11 @@ job-local: ## Run Glue ETL job locally (SERVICE, YEAR, MONTH, LAKE_ROOT, optiona
 
 .PHONY: db-up
 db-up: ## Start local PostgreSQL warehouse container
-	docker compose -f infra/docker-compose.yml up -d postgres
+	$(COMPOSE) up -d postgres
 
 .PHONY: db-down
 db-down: ## Stop local PostgreSQL warehouse container
-	docker compose -f infra/docker-compose.yml down
+	$(COMPOSE) down
 
 .PHONY: load-local
 load-local: ## Load curated month into local PostgreSQL (requires PG_DSN; SERVICE, YEAR, MONTH, LAKE_ROOT)
@@ -83,6 +90,27 @@ dbt-venv: ## Create .venv-dbt and install dbt requirements
 .PHONY: dbt-build
 dbt-build: ## Run dbt seed, snapshot, and build against local PostgreSQL
 	cd dbt && $(DBT_EXE) seed --profiles-dir . --target postgres && $(DBT_EXE) snapshot --profiles-dir . --target postgres && $(DBT_EXE) build --profiles-dir . --target postgres
+
+.PHONY: airflow-up
+airflow-up: ## Build and start the local Airflow stack (UI on http://localhost:8088)
+	mkdir -p $(LAKE_ROOT)
+	$(COMPOSE) up -d --build
+
+.PHONY: airflow-down
+airflow-down: ## Stop the local Airflow stack
+	$(COMPOSE) down
+
+.PHONY: airflow-logs
+airflow-logs: ## Follow logs from Airflow services
+	$(COMPOSE) logs -f airflow-apiserver airflow-scheduler airflow-dag-processor airflow-triggerer
+
+.PHONY: run-month
+run-month: ## Trigger trustflow_monthly (TARGET, SERVICES/SERVICE, YEAR, MONTH)
+	$(COMPOSE) exec airflow-scheduler airflow dags trigger trustflow_monthly --conf '{"target":"$(TARGET)","service":"$(RUN_SERVICE)","year":$(YEAR),"month":$(MONTH)}'
+
+.PHONY: backfill-2024
+backfill-2024: ## Trigger trustflow_backfill_2024 (TARGET, SERVICES/SERVICE, MONTHS)
+	$(COMPOSE) exec airflow-scheduler airflow dags trigger trustflow_backfill_2024 --conf '{"target":"$(TARGET)","services":"$(RUN_SERVICE)","months":$(MONTHS)}'
 
 .PHONY: fmt
 fmt: ## Format with ruff

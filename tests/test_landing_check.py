@@ -287,3 +287,61 @@ def test_corrupt_footer_is_rejected_not_raised(s3_client: Any) -> None:
         handler.lambda_handler(_s3_event(LAKE_BUCKET, key), None)
         manifest = _read_manifest(s3_client, "yellow", 2024, 1)
         assert manifest["status"] == "REJECTED", (attempt, manifest["reasons"])
+
+
+def test_build_manifest_pure_function_with_local_file_range_reader(tmp_path: Path) -> None:
+    """build_manifest validates local Parquet files via local_file_range_reader without boto3."""
+    parquet_file = tmp_path / "yellow_tripdata_2024-02.parquet"
+    payload = _build_parquet_bytes("yellow", num_rows=6)
+    parquet_file.write_bytes(payload)
+
+    manifest = handler.build_manifest(
+        "yellow",
+        2024,
+        2,
+        len(payload),
+        "local-etag-123",
+        handler.local_file_range_reader(parquet_file),
+    )
+    assert manifest["status"] == "ACCEPTED"
+    assert manifest["service"] == "yellow"
+    assert manifest["year"] == 2024
+    assert manifest["month"] == 2
+    assert manifest["num_rows"] == 6
+    assert manifest["size_bytes"] == len(payload)
+    assert manifest["etag"] == "local-etag-123"
+    assert manifest["reasons"] == []
+
+    bad_file = tmp_path / "bad_yellow.parquet"
+    bad_payload = _build_parquet_bytes("yellow", num_rows=2, drop_columns={"trip_distance"})
+    bad_file.write_bytes(bad_payload)
+
+    rejected = handler.build_manifest(
+        "yellow",
+        2024,
+        2,
+        len(bad_payload),
+        "local-etag-bad",
+        handler.local_file_range_reader(bad_file),
+    )
+    assert rejected["status"] == "REJECTED"
+    assert rejected["missing_columns"] == ["trip_distance"]
+
+
+def test_check_local_landing_file_writes_manifest_to_local_lake(tmp_path: Path) -> None:
+    rel_landing = handler.landing_key_for("fhvhv", 2024, 1)
+    landing_path = tmp_path.joinpath(*rel_landing.split("/"))
+    landing_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = _build_parquet_bytes("fhvhv", num_rows=4)
+    landing_path.write_bytes(payload)
+
+    manifest = handler.check_local_landing_file(tmp_path, "fhvhv", 2024, 1)
+    assert manifest["status"] == "ACCEPTED"
+    assert manifest["num_rows"] == 4
+    assert manifest["source_bucket"] == "local"
+    assert manifest["source_key"] == rel_landing
+
+    manifest_path = tmp_path.joinpath(*handler.manifest_key_for("fhvhv", 2024, 1).split("/"))
+    assert manifest_path.is_file()
+    persisted = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert persisted == manifest

@@ -113,5 +113,23 @@ jobs:
         working-directory: infra/terraform
         run: terraform init -backend=false -input=false && terraform validate
 
-# TODO (later phases): add jobs for
-#   - dag-validate (Airflow DagBag integrity)
+  dag-validate:
+    runs-on: ubuntu-latest
+    env:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      TRUSTFLOW_REQUIRE_AIRFLOW: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install airflow and providers with constraints
+        run: >-
+          pip install
+          --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.12.txt"
+          "apache-airflow==3.4.1"
+          "apache-airflow-providers-amazon==9.42.0"
+          "apache-airflow-providers-postgres==7.1.2"
+          "apache-airflow-providers-standard==1.22.1" &&
+          pip install pytest==8.3.3
+      - run: pytest -q -m airflow

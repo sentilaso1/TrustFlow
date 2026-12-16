@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import io
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import boto3
 import pytest
 from moto import mock_aws
 
-from ingest.tlc import ingest_month, landing_key, source_url
+from ingest.tlc import ingest_month, ingest_month_local, landing_key, source_url
 
 LAKE_BUCKET = "trustflow-ingest-test-lake"
 
@@ -147,3 +149,40 @@ def test_invalid_partition_arguments_raise_value_error(
     opener, _ = _make_fake_opener([b"unused"])
     with pytest.raises(ValueError):
         ingest_month(service, year, month, LAKE_BUCKET, s3_client=s3_client, opener=opener)
+
+
+def test_ingest_month_local_downloads_skips_and_supports_preseeded_file(tmp_path: Path) -> None:
+    remote_bytes = b"PAR1-remote-full-month-parquet-payload-PAR1"
+    opener, calls = _make_fake_opener([remote_bytes])
+    expected_key = "landing/service=yellow/year=2024/month=01/yellow_tripdata_2024-01.parquet"
+    dest = tmp_path.joinpath(*expected_key.split("/"))
+
+    first = ingest_month_local("yellow", 2024, 1, tmp_path, opener=opener)
+    assert first["status"] == "DOWNLOADED"
+    assert first["bytes"] == len(remote_bytes)
+    assert dest.read_bytes() == remote_bytes
+    assert [c[0] for c in calls] == ["HEAD", "GET"]
+
+    calls.clear()
+    second = ingest_month_local("yellow", 2024, 1, tmp_path, opener=opener)
+    assert second["status"] == "SKIPPED"
+    assert second["bytes"] == len(remote_bytes)
+    assert [c[0] for c in calls] == ["HEAD"]
+
+    # Pre-seeded sample Parquet file of different size is preserved when offline or online unless force=True.
+    preseeded_sample = b"PAR1-small-sample-PAR1"
+    dest.write_bytes(preseeded_sample)
+
+    def offline_opener(req: urllib.request.Request, timeout: float | None = None) -> _FakeHttpResponse:
+        del req, timeout
+        raise urllib.error.URLError("offline")
+
+    offline_res = ingest_month_local("yellow", 2024, 1, tmp_path, opener=offline_opener)
+    assert offline_res["status"] == "SKIPPED"
+    assert offline_res["bytes"] == len(preseeded_sample)
+    assert dest.read_bytes() == preseeded_sample
+
+    calls.clear()
+    forced = ingest_month_local("yellow", 2024, 1, tmp_path, opener=opener, force=True)
+    assert forced["status"] == "DOWNLOADED"
+    assert dest.read_bytes() == remote_bytes

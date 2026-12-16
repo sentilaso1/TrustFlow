@@ -17,4 +17,5 @@ select = ["E4", "E7", "E9", "F"]
 testpaths = ["tests"]
 markers = [
     "postgres: integration tests requiring a live PostgreSQL instance via PG_DSN",
+    "airflow: DAG integrity and parse tests requiring apache-airflow",
 ]

@@ -1,4 +1,4 @@
-"""AWS Lambda landing-check handler for S3 ObjectCreated Parquet events."""
+"""AWS Lambda and local landing-check validation for monthly Parquet files."""
 
 from __future__ import annotations
 
@@ -8,16 +8,23 @@ import logging
 import os
 import re
 import struct
+import sys
 import urllib.parse
+from collections.abc import Callable
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
-import boto3
-
 from contract.trip_contract import SERVICES, columns_for
-from parquet_footer import parse_file_metadata, read_footer_bytes, to_spark_type
+
+try:
+    from parquet_footer import parse_file_metadata, read_footer_bytes, to_spark_type
+except ModuleNotFoundError:  # pragma: no cover
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from parquet_footer import parse_file_metadata, read_footer_bytes, to_spark_type
 
 DEFAULT_MAX_OBJECT_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+_HASH_CHUNK_BYTES = 1024 * 1024
 
 _SERVICES_PATTERN = "|".join(re.escape(svc) for svc in SERVICES)
 LANDING_KEY_RE = re.compile(
@@ -37,6 +44,8 @@ def get_s3() -> Any:
     """Return the cached boto3 S3 client, creating it lazily on first use."""
     global _s3
     if _s3 is None:
+        import boto3
+
         _s3 = boto3.client("s3")
     return _s3
 
@@ -60,6 +69,14 @@ def parse_landing_key(key: str) -> tuple[str, int, int] | None:
     )
 
 
+def landing_key_for(service: str, year: int, month: int) -> str:
+    """Build the lake-relative landing Parquet key for a (service, year, month) partition."""
+    return (
+        f"landing/service={service}/year={year:04d}/month={month:02d}/"
+        f"{service}_tripdata_{year:04d}-{month:02d}.parquet"
+    )
+
+
 def manifest_key_for(service: str, year: int, month: int) -> str:
     """Build the S3 manifest key for a (service, year, month) partition."""
     return f"manifests/service={service}/year={year:04d}/month={month:02d}/manifest.json"
@@ -76,20 +93,24 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _check_object(
-    s3: Any,
-    *,
-    source_bucket: str,
-    source_key: str,
+def build_manifest(
     service: str,
     year: int,
     month: int,
-    max_bytes: int,
+    size: int,
+    etag: str,
+    get_range: Callable[[int, int], bytes],
+    *,
+    source_bucket: str = "local",
+    source_key: str | None = None,
+    max_bytes: int | None = None,
 ) -> dict[str, Any]:
-    """Validate a landed Parquet object against size rules and the service contract."""
-    head = s3.head_object(Bucket=source_bucket, Key=source_key)
-    size_bytes = int(head["ContentLength"])
-    etag = str(head.get("ETag", "")).strip('"')
+    """Validate Parquet footer metadata against size limits and the service contract without boto3."""
+    size_bytes = int(size)
+    effective_max_bytes = _max_object_bytes() if max_bytes is None else int(max_bytes)
+    effective_source_key = (
+        source_key if source_key is not None else landing_key_for(service, int(year), int(month))
+    )
 
     reasons: list[str] = []
     num_rows: int | None = None
@@ -102,23 +123,9 @@ def _check_object(
 
     if size_bytes == 0:
         reasons.append("object size is 0 bytes")
-    elif size_bytes > max_bytes:
-        reasons.append(f"object size {size_bytes} exceeds MAX_OBJECT_BYTES ({max_bytes})")
+    elif size_bytes > effective_max_bytes:
+        reasons.append(f"object size {size_bytes} exceeds MAX_OBJECT_BYTES ({effective_max_bytes})")
     else:
-        def get_range(start: int, end_inclusive: int) -> bytes:
-            resp = s3.get_object(
-                Bucket=source_bucket,
-                Key=source_key,
-                Range=f"bytes={start}-{end_inclusive}",
-            )
-            body = resp["Body"]
-            try:
-                return bytes(body.read())
-            finally:
-                close = getattr(body, "close", None)
-                if callable(close):
-                    close()
-
         try:
             footer = read_footer_bytes(get_range, size_bytes)
             meta = parse_file_metadata(footer)
@@ -131,7 +138,17 @@ def _check_object(
             ]
         # A corrupt footer can surface as many low-level errors; every one of them means
         # "bad file" (REJECTED manifest), never "retry the Lambda".
-        except (ValueError, IndexError, KeyError, TypeError, UnicodeDecodeError, struct.error, EOFError, OverflowError, RecursionError) as exc:
+        except (
+            ValueError,
+            IndexError,
+            KeyError,
+            TypeError,
+            UnicodeDecodeError,
+            struct.error,
+            EOFError,
+            OverflowError,
+            RecursionError,
+        ) as exc:
             reasons.append(f"invalid parquet footer: {type(exc).__name__}: {exc}")
         else:
             expected_cols = columns_for(service)
@@ -167,21 +184,121 @@ def _check_object(
         "columns_found": columns_found,
         "contract_version": contract_version_for(service),
         "created_by": created_by,
-        "etag": etag,
+        "etag": str(etag),
         "extra_columns": extra_columns,
         "missing_columns": missing_columns,
-        "month": month,
+        "month": int(month),
         "num_row_groups": num_row_groups,
         "num_rows": num_rows,
         "reasons": reasons,
         "service": service,
         "size_bytes": size_bytes,
         "source_bucket": source_bucket,
-        "source_key": source_key,
+        "source_key": effective_source_key,
         "status": status,
         "type_mismatches": type_mismatches,
-        "year": year,
+        "year": int(year),
     }
+
+
+def local_file_range_reader(path: str | Path) -> Callable[[int, int], bytes]:
+    """Build an inclusive byte-range reader callable over a local file."""
+    file_path = Path(path)
+
+    def get_range(start: int, end_inclusive: int) -> bytes:
+        if start < 0 or end_inclusive < start:
+            raise ValueError(f"Invalid byte range {start}..{end_inclusive} for {file_path}.")
+        with file_path.open("rb") as handle:
+            handle.seek(start)
+            return handle.read(end_inclusive - start + 1)
+
+    return get_range
+
+
+def _md5_file(path: Path) -> str:
+    digest = hashlib.md5()
+    with path.open("rb") as handle:
+        while chunk := handle.read(_HASH_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def check_local_landing_file(
+    lake_root: str | Path,
+    service: str,
+    year: int,
+    month: int,
+    *,
+    max_bytes: int | None = None,
+) -> dict[str, Any]:
+    """Validate a landed Parquet file in a local lake directory and write its manifest JSON."""
+    root = Path(lake_root).resolve()
+    rel_landing = landing_key_for(service, year, month)
+    parquet_path = root.joinpath(*rel_landing.split("/"))
+    if not parquet_path.is_file():
+        raise FileNotFoundError(f"Local landing Parquet file not found: {parquet_path}")
+
+    size_bytes = int(parquet_path.stat().st_size)
+    etag = _md5_file(parquet_path)
+    manifest = build_manifest(
+        service,
+        year,
+        month,
+        size_bytes,
+        etag,
+        local_file_range_reader(parquet_path),
+        source_bucket="local",
+        source_key=rel_landing,
+        max_bytes=max_bytes,
+    )
+
+    rel_manifest = manifest_key_for(service, year, month)
+    manifest_path = root.joinpath(*rel_manifest.split("/"))
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    return manifest
+
+
+def _check_object(
+    s3: Any,
+    *,
+    source_bucket: str,
+    source_key: str,
+    service: str,
+    year: int,
+    month: int,
+    max_bytes: int,
+) -> dict[str, Any]:
+    """Validate a landed S3 Parquet object against size rules and the service contract."""
+    head = s3.head_object(Bucket=source_bucket, Key=source_key)
+    size_bytes = int(head["ContentLength"])
+    etag = str(head.get("ETag", "")).strip('"')
+
+    def get_range(start: int, end_inclusive: int) -> bytes:
+        resp = s3.get_object(
+            Bucket=source_bucket,
+            Key=source_key,
+            Range=f"bytes={start}-{end_inclusive}",
+        )
+        body = resp["Body"]
+        try:
+            return bytes(body.read())
+        finally:
+            close = getattr(body, "close", None)
+            if callable(close):
+                close()
+
+    return build_manifest(
+        service,
+        year,
+        month,
+        size_bytes,
+        etag,
+        get_range,
+        source_bucket=source_bucket,
+        source_key=source_key,
+        max_bytes=max_bytes,
+    )
 
 
 def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

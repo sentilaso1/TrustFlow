@@ -1,3 +1,53 @@
+x-airflow-common: &airflow-common
+  build:
+    context: ./airflow
+    dockerfile: Dockerfile
+  image: trustflow-airflow:3.4.1
+  user: "${AIRFLOW_UID:-50000}:0"
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "${AIRFLOW_ADMIN_USER:-admin}:admin"
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/logs/simple_auth_manager_passwords.json
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-change-me-change-me-change-me-change-me}
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-trustflow}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/airflow
+    AIRFLOW_CONN_TRUSTFLOW_POSTGRES: postgresql://${POSTGRES_USER:-trustflow}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-trustflow}
+    AIRFLOW_CONN_AWS_DEFAULT: "aws://?region_name=${AWS_DEFAULT_REGION:-us-east-1}${AWS_PROFILE:+&profile_name=}${AWS_PROFILE:-}"
+    AIRFLOW_VAR_TRUSTFLOW_LAKE_ROOT: /opt/trustflow/lake
+    AIRFLOW_VAR_TRUSTFLOW_LAKE_BUCKET: ${DATA_LAKE_BUCKET:-}
+    AIRFLOW_VAR_TRUSTFLOW_GLUE_JOB: ${TRUSTFLOW_GLUE_JOB:-trustflow-validate}
+    AIRFLOW_VAR_TRUSTFLOW_REDSHIFT_WORKGROUP: ${REDSHIFT_WORKGROUP:-trustflow}
+    AIRFLOW_VAR_TRUSTFLOW_REDSHIFT_DATABASE: ${REDSHIFT_DATABASE:-dev}
+    AIRFLOW_VAR_TRUSTFLOW_REDSHIFT_COPY_ROLE_ARN: ${REDSHIFT_COPY_ROLE_ARN:-}
+    AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER:-admin}
+    AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-change-me}
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    POSTGRES_USER: ${POSTGRES_USER:-trustflow}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    POSTGRES_DB: ${POSTGRES_DB:-trustflow}
+    PG_DSN: postgresql://${POSTGRES_USER:-trustflow}:${POSTGRES_PASSWORD:-change-me}@postgres:5432/${POSTGRES_DB:-trustflow}
+    DATA_LAKE_BUCKET: ${DATA_LAKE_BUCKET:-}
+    REDSHIFT_WORKGROUP: ${REDSHIFT_WORKGROUP:-trustflow}
+    REDSHIFT_DATABASE: ${REDSHIFT_DATABASE:-dev}
+    REDSHIFT_COPY_ROLE_ARN: ${REDSHIFT_COPY_ROLE_ARN:-}
+    REDSHIFT_HOST: ${REDSHIFT_HOST:-}
+    REDSHIFT_PORT: ${REDSHIFT_PORT:-5439}
+    REDSHIFT_IAM_PROFILE: ${REDSHIFT_IAM_PROFILE:-}
+    AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+    AWS_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
+    SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-3g}
+    PYTHONPATH: /opt/trustflow
+  volumes:
+    - ../dags:/opt/airflow/dags
+    - ..:/opt/trustflow
+    - ../data/lake:/opt/trustflow/lake
+    - airflow_logs:/opt/airflow/logs
+    - ${AWS_CONFIG_DIR:-~/.aws}:/home/airflow/.aws:ro
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -9,11 +59,89 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-trustflow}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        set -euo pipefail
+        python -c "import os, psycopg; conn = psycopg.connect(os.environ['PG_DSN'], autocommit=True); cur = conn.cursor(); cur.execute(\"SELECT 1 FROM pg_database WHERE datname = 'airflow'\"); cur.fetchone() or cur.execute('CREATE DATABASE airflow'); conn.close()"
+        airflow db migrate
+        python -c "import json, os, pathlib; p = pathlib.Path(os.environ['AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE']); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps({os.environ['AIRFLOW_ADMIN_USER']: os.environ['AIRFLOW_ADMIN_PASSWORD']}) + '\n', encoding='utf-8'); p.chmod(0o600)"
+    mem_limit: 1g
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      - "${AIRFLOW_PORT:-8088}:8080"
+    mem_limit: 1g
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/api/v2/monitor/health', timeout=5).read()\"",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    mem_limit: 5g
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+      airflow-apiserver:
+        condition: service_healthy
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    mem_limit: 1g
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-triggerer:
+    <<: *airflow-common
+    command: triggerer
+    mem_limit: 1g
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+      airflow-apiserver:
+        condition: service_healthy
+
 volumes:
   postgres_data:
+  airflow_logs:

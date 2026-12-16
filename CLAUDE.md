@@ -11,7 +11,7 @@ ingest/              monthly NYC TLC HTTP-to-S3 landing ingestion; fhv_bases.py 
 lambda/landing_check/ S3-event Lambda + tests
 glue/                Glue PySpark job (shares the contract lib)
 loader/              idempotent warehouse loader (Postgres COPY + Redshift Data API); --dataset trips|fhv_bases
-dags/                Airflow DAGs
+dags/                Airflow 3.4.1 DAGs (trustflow_monthly, trustflow_reference, trustflow_backfill_2024) + trustflow_common/
 dbt/                 dbt star schema (Postgres + Redshift; staging, SCD2 snapshot, incremental fct_trips; dim_base SCD2 in SQL + fct_base_monthly_activity from real base filings)
 infra/terraform/     main config; bootstrap/ = state bucket, lock, GitHub OIDC role
 infra/grafana/       dashboards
@@ -22,7 +22,7 @@ docs/governance/     generated data dictionary
 .github/workflows/   ci.yml, gitleaks.yml (terraform.yml later)
 ```
 
-Commands: `make` (help), `make venv`, `make lint`, `make dictionary`, `make check`, `make test`, `make test-docker`, `make dbt-venv`, `make dbt-build`, `make fmt`.
+Commands: `make` (help), `make venv`, `make lint`, `make dictionary`, `make check`, `make test`, `make test-docker`, `make dbt-venv`, `make dbt-build`, `make airflow-up`, `make airflow-down`, `make airflow-logs`, `make run-month`, `make backfill-2024`, `make fmt`.
 
 Local PySpark on Windows crashes the Python worker; run Spark tests with `make test-docker` (Linux + Java 17, same as CI).
 

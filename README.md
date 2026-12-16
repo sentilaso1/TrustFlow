@@ -46,7 +46,28 @@ AWS us-east-1) and `python -m loader --backend postgres|redshift --dataset fhv_b
 
 ## Status
 
-Phase 6 — dbt star schema (fct_trips incremental, dim_zone SCD2)
+Phase 7 — Airflow orchestration (local + AWS targets)
+
+## Run it locally
+
+1. Copy `.env.example` to `.env` and adjust `POSTGRES_PASSWORD` / `AIRFLOW_ADMIN_PASSWORD` if desired.
+2. Build and start PostgreSQL plus the Airflow 3.4.1 stack:
+   ```bash
+   make airflow-up
+   ```
+3. Open `http://localhost:8088` and sign in with `AIRFLOW_ADMIN_USER` / `AIRFLOW_ADMIN_PASSWORD`.
+4. Trigger `trustflow_monthly` from the UI or CLI with a run configuration (downloads from NYC TLC into `data/lake/landing/`, or reuses a pre-seeded Parquet file):
+   ```bash
+   make run-month TARGET=local SERVICES=both YEAR=2024 MONTH=1
+   ```
+   Or trigger a multi-month 2024 backfill (capped at 2 concurrent months):
+   ```bash
+   make backfill-2024 TARGET=local SERVICES=both
+   ```
+5. Stop the stack when finished:
+   ```bash
+   make airflow-down
+   ```
 
 ### Cost guardrails
 
