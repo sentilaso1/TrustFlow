@@ -1,0 +1,82 @@
+version: 2
+
+models:
+  - name: stg_trips
+    description: >-
+      Explicitly typed view over raw.trips preserving canonical column names and adding
+      trip_duration_minutes derived from pickup_ts and dropoff_ts.
+    columns:
+      - name: trip_key
+        description: "Primary key carried from raw.trips."
+        data_tests:
+          - unique
+          - not_null
+      - name: service
+        description: "TLC service identifier ('yellow' or 'fhvhv')."
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["yellow", "fhvhv"]
+      - name: pickup_date
+        description: "Calendar pickup date."
+        data_tests:
+          - not_null
+      - name: pickup_ts
+        description: "UTC trip pickup timestamp."
+        data_tests:
+          - not_null
+      - name: dropoff_ts
+        description: "UTC trip dropoff timestamp."
+        data_tests:
+          - not_null
+      - name: pu_location_id
+        description: "Pickup TLC Taxi Zone ID."
+        data_tests:
+          - not_null
+      - name: do_location_id
+        description: "Dropoff TLC Taxi Zone ID."
+        data_tests:
+          - not_null
+      - name: trip_duration_minutes
+        description: "Elapsed trip duration in minutes ((dropoff_ts - pickup_ts) in seconds / 60.0)."
+        data_tests:
+          - not_null
+      - name: vendor_code
+        description: "TPEP vendor ID string or HVFHV license code."
+        data_tests:
+          - not_null
+      - name: source_year
+        description: "Source partition year."
+        data_tests:
+          - not_null
+      - name: source_month
+        description: "Source partition month."
+        data_tests:
+          - not_null
+      - name: load_run_id
+        description: "Warehouse loader run identifier."
+        data_tests:
+          - not_null
+      - name: loaded_at
+        description: "Warehouse commit timestamp for the monthly partition."
+        data_tests:
+          - not_null
+
+  - name: stg_zones
+    description: "Typed staging view over zone_snapshot exposing dbt_valid_from and dbt_valid_to."
+    columns:
+      - name: dbt_scd_id
+        description: "Unique snapshot record identifier."
+        data_tests:
+          - unique
+          - not_null
+      - name: location_id
+        description: "TLC Taxi Zone identifier."
+        data_tests:
+          - not_null
+      - name: dbt_valid_from
+        description: "Snapshot validity start timestamp."
+        data_tests:
+          - not_null
+      - name: dbt_valid_to
+        description: "Snapshot validity end timestamp (NULL when active)."

@@ -1,0 +1,291 @@
+version: 2
+
+models:
+  - name: dim_zone
+    description: >-
+      SCD Type 2 taxi zone dimension built from stg_zones. Because zone_snapshot is captured
+      after historical trips took place, the first version of every location_id has valid_from
+      backdated to 1900-01-01 so historical pickup timestamps join cleanly on the half-open
+      interval [valid_from, valid_to); open-ended current versions map NULL dbt_valid_to to
+      9999-12-31.
+    columns:
+      - name: zone_sk
+        description: "Surrogate primary key hashed from location_id and snapshot dbt_valid_from."
+        data_tests:
+          - unique
+          - not_null
+      - name: location_id
+        description: "Natural TLC Taxi Zone identifier (1..265)."
+        data_tests:
+          - not_null
+      - name: borough
+        description: "NYC borough or region name."
+      - name: zone_name
+        description: "Taxi zone neighborhood name."
+      - name: service_zone
+        description: "TLC service zone classification."
+      - name: valid_from
+        description: "Inclusive start of validity interval (1900-01-01 for the initial version of each zone)."
+        data_tests:
+          - not_null
+      - name: valid_to
+        description: "Exclusive end of validity interval (9999-12-31 for the active version)."
+        data_tests:
+          - not_null
+      - name: is_current
+        description: "True when this row represents the currently active version for location_id."
+        data_tests:
+          - not_null
+
+  - name: dim_date
+    description: "Calendar date dimension covering 2019-01-01 through 2030-12-31 built without dialect-specific series generators."
+    columns:
+      - name: date_day
+        description: "Calendar date primary key."
+        data_tests:
+          - unique
+          - not_null
+      - name: year
+        description: "Four-digit calendar year."
+        data_tests:
+          - not_null
+      - name: month
+        description: "Calendar month number (1..12)."
+        data_tests:
+          - not_null
+      - name: day_of_month
+        description: "Day of month (1..31)."
+        data_tests:
+          - not_null
+      - name: day_of_week
+        description: "Day of week integer (0 = Sunday .. 6 = Saturday)."
+        data_tests:
+          - not_null
+      - name: is_weekend
+        description: "True when day_of_week is Saturday (6) or Sunday (0)."
+        data_tests:
+          - not_null
+      - name: month_start
+        description: "First calendar day of the month containing date_day."
+        data_tests:
+          - not_null
+
+  - name: dim_vendor
+    description: "Vendor dimension mapping (service, vendor_code) pairs to TLC technology providers and HVFHV operators."
+    columns:
+      - name: vendor_sk
+        description: "Surrogate primary key hashed from service and vendor_code."
+        data_tests:
+          - unique
+          - not_null
+      - name: service
+        description: "TLC service identifier ('yellow' or 'fhvhv')."
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["yellow", "fhvhv"]
+      - name: vendor_code
+        description: "Vendor or HVFHV license code."
+        data_tests:
+          - not_null
+      - name: vendor_name
+        description: "Operator or provider display name."
+        data_tests:
+          - not_null
+
+  - name: dim_payment_type
+    description: "Payment type dimension derived from the TLC yellow trip data dictionary."
+    columns:
+      - name: payment_type
+        description: "Numeric payment type primary key (0..6)."
+        data_tests:
+          - unique
+          - not_null
+      - name: payment_type_name
+        description: "Payment method description."
+        data_tests:
+          - not_null
+
+  - name: fct_trips
+    description: >-
+      Incremental trip fact table using delete+insert on (service, source_year, source_month)
+      for idempotent monthly reloads, joined as-of pickup_ts against SCD2 dim_zone.
+    columns:
+      - name: trip_key
+        description: "Deterministic SHA-256 primary key per accepted trip."
+        data_tests:
+          - unique
+          - not_null
+      - name: service
+        description: "TLC service identifier ('yellow' or 'fhvhv')."
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["yellow", "fhvhv"]
+      - name: source_year
+        description: "Four-digit partition year."
+        data_tests:
+          - not_null
+      - name: source_month
+        description: "Partition month (1..12)."
+        data_tests:
+          - not_null
+      - name: pickup_date
+        description: "Foreign key to dim_date.date_day."
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_day
+      - name: pickup_ts
+        description: "UTC trip pickup timestamp."
+        data_tests:
+          - not_null
+      - name: dropoff_ts
+        description: "UTC trip dropoff timestamp."
+        data_tests:
+          - not_null
+      - name: pu_zone_sk
+        description: "SCD2 surrogate foreign key to dim_zone.zone_sk for pickup location as of pickup_ts."
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_zone')
+              field: zone_sk
+      - name: do_zone_sk
+        description: "SCD2 surrogate foreign key to dim_zone.zone_sk for dropoff location as of pickup_ts."
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_zone')
+              field: zone_sk
+      - name: vendor_sk
+        description: "Surrogate foreign key to dim_vendor.vendor_sk."
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_vendor')
+              field: vendor_sk
+      - name: payment_type
+        description: "Nullable foreign key to dim_payment_type.payment_type (populated for yellow, NULL for fhvhv)."
+        data_tests:
+          - relationships:
+              to: ref('dim_payment_type')
+              field: payment_type
+              config:
+                where: "payment_type is not null"
+      - name: trip_distance_mi
+        description: "Trip distance in miles."
+      - name: trip_duration_minutes
+        description: "Trip duration in minutes."
+      - name: fare_amount
+        description: "Base metered or passenger fare in USD."
+      - name: tip_amount
+        description: "Recorded tip amount in USD."
+      - name: total_amount
+        description: "Total passenger charge in USD."
+      - name: passenger_count
+        description: "Reported passenger count for yellow trips; NULL for fhvhv."
+      - name: load_run_id
+        description: "Warehouse loader run identifier."
+        data_tests:
+          - not_null
+      - name: loaded_at
+        description: "UTC timestamp when the source monthly slice was loaded."
+        data_tests:
+          - not_null
+
+  - name: mart_daily_zone_trips
+    description: "Daily pickup-zone analytics summary of trip volume, revenue, average fare, and average duration by service."
+    columns:
+      - name: daily_zone_sk
+        description: "Surrogate primary key over (pickup_date, service, pu_borough, pu_zone_name)."
+        data_tests:
+          - unique
+          - not_null
+      - name: pickup_date
+        description: "Calendar pickup date foreign key to dim_date.date_day."
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_date')
+              field: date_day
+      - name: service
+        description: "TLC service identifier ('yellow' or 'fhvhv')."
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["yellow", "fhvhv"]
+      - name: pu_borough
+        description: "Pickup borough name."
+        data_tests:
+          - not_null
+      - name: pu_zone_name
+        description: "Pickup taxi zone name."
+        data_tests:
+          - not_null
+      - name: trip_count
+        description: "Total accepted trips for the date, service, and pickup zone."
+        data_tests:
+          - not_null
+      - name: total_revenue
+        description: "Sum of total_amount in USD."
+        data_tests:
+          - not_null
+      - name: avg_fare_amount
+        description: "Mean base fare_amount in USD."
+      - name: avg_trip_duration_minutes
+        description: "Mean trip duration in minutes."
+
+unit_tests:
+  - name: fixture_dim_zone_scd2_logic
+    description: >-
+      Fixture-based unit test of dim_zone SCD2 logic: mocks stg_zones with two versions for
+      location 1 (closed legacy name until 2024-06-01, active renamed version from 2024-06-01)
+      and a single version for location 2, verifying initial-version backdating to 1900-01-01,
+      open-end sentinel 9999-12-31, and is_current flags.
+    model: dim_zone
+    given:
+      - input: ref('stg_zones')
+        rows:
+          - location_id: 1
+            borough: "EWR"
+            zone_name: "Newark Airport Old"
+            service_zone: "EWR"
+            dbt_valid_from: "2024-02-01 00:00:00"
+            dbt_valid_to: "2024-06-01 00:00:00"
+          - location_id: 1
+            borough: "EWR"
+            zone_name: "Newark Airport"
+            service_zone: "EWR"
+            dbt_valid_from: "2024-06-01 00:00:00"
+            dbt_valid_to: null
+          - location_id: 2
+            borough: "Queens"
+            zone_name: "Jamaica Bay"
+            service_zone: "Boro Zone"
+            dbt_valid_from: "2024-02-01 00:00:00"
+            dbt_valid_to: null
+    expect:
+      rows:
+        - location_id: 1
+          borough: "EWR"
+          zone_name: "Newark Airport Old"
+          service_zone: "EWR"
+          valid_from: "1900-01-01 00:00:00"
+          valid_to: "2024-06-01 00:00:00"
+          is_current: false
+        - location_id: 1
+          borough: "EWR"
+          zone_name: "Newark Airport"
+          service_zone: "EWR"
+          valid_from: "2024-06-01 00:00:00"
+          valid_to: "9999-12-31 00:00:00"
+          is_current: true
+        - location_id: 2
+          borough: "Queens"
+          zone_name: "Jamaica Bay"
+          service_zone: "Boro Zone"
+          valid_from: "1900-01-01 00:00:00"
+          valid_to: "9999-12-31 00:00:00"
+          is_current: true

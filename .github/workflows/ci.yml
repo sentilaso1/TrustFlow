@@ -56,6 +56,47 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest -q -m postgres
 
+  dbt-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: trustflow
+          POSTGRES_DB: trustflow
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U trustflow -d trustflow"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: trustflow
+      POSTGRES_PASSWORD: trust
+      POSTGRES_DB: trustflow
+      PG_DSN: postgresql://trustflow@localhost:5432/trustflow
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt -r dbt/requirements.txt
+      - run: python scripts/make_dbt_fixture.py --lake-root /tmp/lake
+      - run: python -m loader --backend postgres --service yellow --year 2024 --month 1 --lake-root /tmp/lake
+      - run: python -m loader --backend postgres --service fhvhv --year 2024 --month 1 --lake-root /tmp/lake
+      - run: >-
+          dbt seed --target postgres --profiles-dir dbt --project-dir dbt &&
+          dbt snapshot --target postgres --profiles-dir dbt --project-dir dbt &&
+          dbt build --target postgres --profiles-dir dbt --project-dir dbt
+      - name: verify idempotent incremental reload
+        run: >-
+          python -m loader --backend postgres --service yellow --year 2024 --month 1 --lake-root /tmp/lake &&
+          dbt build --target postgres --profiles-dir dbt --project-dir dbt
+
   terraform-validate:
     runs-on: ubuntu-latest
     steps:

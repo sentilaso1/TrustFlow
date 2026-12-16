@@ -161,6 +161,7 @@ Nguyên tắc: **làm local trước, lên cloud sau** để giữ chi phí th�
 | 3 — Ingest + Lambda landing check | Xong — Lambda chạy thật: yellow 2024-01 → manifest ACCEPTED, 2.964.624 dòng |
 | 4 — Glue ETL job | Xong — chạy thật trên Glue (Standard, 2×G.1X): yellow 2024-01, 126s, ~$0.03; curated 31 partition ngày, reconcile khớp |
 | 5 — Warehouse loader | Code xong — Postgres local: yellow 2024-01 load 2.926.133 dòng, chạy lại không trùng; Redshift (Data API) + Terraform có sẵn nhưng TẮT, chưa chạy thật |
-| 6–10 | Chưa làm |
+| 6 — dbt star schema | Xong (Postgres local) — 113/113 test PASS trên yellow 2024-01 thật; fct_trips incremental (thay cả tháng khi load lại); dim_zone SCD2 (bảng zone TLC không đổi trong 2024 — logic SCD2 chứng minh bằng unit test fixture) |
+| 7–10 | Chưa làm |
 
 Ghi chú chi phí: Redshift Serverless và Glue job chỉ tạo khi chạy thật rồi `destroy`; dbt phát triển trên Postgres local.

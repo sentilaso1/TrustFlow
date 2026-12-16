@@ -1,0 +1,61 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: raw
+    description: >-
+      Raw warehouse tables populated atomically by the TrustFlow monthly loader
+      after Glue contract validation and row-count reconciliation.
+    tables:
+      - name: trips
+        description: "Accepted canonical NYC TLC yellow and fhvhv trip records loaded by monthly partition."
+        columns:
+          - name: trip_key
+            description: "Deterministic SHA-256 surrogate key over canonical trip attributes."
+            data_tests:
+              - unique
+              - not_null
+          - name: service
+            description: "TLC service identifier ('yellow' or 'fhvhv')."
+            data_tests:
+              - not_null
+              - accepted_values:
+                  values: ["yellow", "fhvhv"]
+          - name: pickup_date
+            description: "UTC calendar date derived from pickup_ts."
+            data_tests:
+              - not_null
+          - name: source_year
+            description: "Four-digit source file year."
+            data_tests:
+              - not_null
+          - name: source_month
+            description: "Source file month (1..12)."
+            data_tests:
+              - not_null
+          - name: load_run_id
+            description: "Identifier of the loader execution that wrote this monthly slice."
+            data_tests:
+              - not_null
+          - name: loaded_at
+            description: "UTC timestamp when the monthly slice was committed to raw.trips."
+            data_tests:
+              - not_null
+
+      - name: load_audit
+        description: "Append-only audit log recording SUCCEEDED and FAILED monthly warehouse load attempts."
+        columns:
+          - name: run_id
+            description: "Loader run identifier."
+            data_tests:
+              - not_null
+          - name: service
+            description: "TLC service identifier ('yellow' or 'fhvhv')."
+            data_tests:
+              - not_null
+              - accepted_values:
+                  values: ["yellow", "fhvhv"]
+          - name: status
+            description: "Outcome of the load attempt ('SUCCEEDED' or 'FAILED')."
+            data_tests:
+              - not_null

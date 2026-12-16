@@ -34,7 +34,7 @@ CloudWatch metrics/alarms + Grafana dashboards
 
 ## Status
 
-Phase 5 — warehouse loader (Postgres local, Redshift via Data API)
+Phase 6 — dbt star schema (fct_trips incremental, dim_zone SCD2)
 
 ### Cost guardrails
 

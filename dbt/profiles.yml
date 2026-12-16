@@ -1,0 +1,27 @@
+trustflow:
+  target: postgres
+  outputs:
+    postgres:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
+      port: "{{ env_var('POSTGRES_PORT', '5432') | as_number }}"
+      user: "{{ env_var('POSTGRES_USER') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD') }}"
+      dbname: "{{ env_var('POSTGRES_DB') }}"
+      schema: public
+      threads: 4
+
+    # Untested until the Redshift Serverless run (requires active workgroup endpoint + IAM credentials).
+    redshift:
+      type: redshift
+      method: iam
+      host: "{{ env_var('REDSHIFT_HOST') }}"
+      port: "{{ env_var('REDSHIFT_PORT', '5439') | as_number }}"
+      user: "{{ env_var('REDSHIFT_USER', '') }}"
+      dbname: "{{ env_var('REDSHIFT_DATABASE') }}"
+      schema: public
+      region: "{{ env_var('AWS_REGION') }}"
+      iam_profile: "{{ env_var('REDSHIFT_IAM_PROFILE', '') }}"
+      is_serverless: true
+      serverless_work_group: "{{ env_var('REDSHIFT_WORKGROUP') }}"
+      threads: 4

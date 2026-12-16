@@ -1,0 +1,49 @@
+name: "trustflow"
+version: "1.0.0"
+config-version: 2
+
+profile: "trustflow"
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  trustflow:
+    staging:
+      +materialized: view
+      +schema: staging
+    marts:
+      +materialized: table
+      +schema: marts
+
+seeds:
+  trustflow:
+    +schema: ref
+    +quote_columns: false
+    taxi_zone_lookup:
+      +column_types:
+        LocationID: integer
+        Borough: varchar(32)
+        Zone: varchar(128)
+        service_zone: varchar(32)
+    payment_type:
+      +column_types:
+        payment_type: integer
+        payment_type_name: varchar(32)
+    vendor:
+      +column_types:
+        service: varchar(16)
+        vendor_code: varchar(16)
+        vendor_name: varchar(64)
+
+snapshots:
+  trustflow:
+    +target_schema: snapshots

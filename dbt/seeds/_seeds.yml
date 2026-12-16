@@ -1,0 +1,49 @@
+version: 2
+
+seeds:
+  - name: taxi_zone_lookup
+    description: "Official NYC TLC Taxi Zone lookup table (265 location IDs)."
+    columns:
+      - name: LocationID
+        description: "Numeric TLC Taxi Zone identifier (1..265)."
+        data_tests:
+          - unique
+          - not_null
+      - name: Borough
+        description: "NYC borough or region name."
+      - name: Zone
+        description: "Taxi zone neighborhood name."
+      - name: service_zone
+        description: "TLC service zone grouping."
+
+  - name: payment_type
+    description: "Static reference codes from the NYC TLC yellow taxi trip data dictionary."
+    columns:
+      - name: payment_type
+        description: "Numeric TLC payment type code (0..6)."
+        data_tests:
+          - unique
+          - not_null
+      - name: payment_type_name
+        description: "Human-readable payment method label."
+        data_tests:
+          - not_null
+
+  - name: vendor
+    description: "Static reference mapping of TLC TPEP VendorIDs and HVFHV license codes to company names."
+    columns:
+      - name: service
+        description: "TLC service identifier ('yellow' or 'fhvhv')."
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["yellow", "fhvhv"]
+      - name: vendor_code
+        description: "String vendor or HVFHV license code."
+        data_tests:
+          - unique
+          - not_null
+      - name: vendor_name
+        description: "Registered vendor or HVFHV operator name."
+        data_tests:
+          - not_null

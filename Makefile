@@ -1,7 +1,9 @@
 # TrustFlow - developer ergonomics. Run `make` for help.
-VENV   := .venv
+VENV     := .venv
+DBT_VENV := .venv-dbt
 # Git Bash on Windows uses Scripts/, Linux/macOS use bin/.
-BIN    := $(if $(wildcard $(VENV)/Scripts),$(VENV)/Scripts,$(VENV)/bin)
+BIN      := $(if $(wildcard $(VENV)/Scripts),$(VENV)/Scripts,$(VENV)/bin)
+DBT_EXE   = $(if $(wildcard $(DBT_VENV)/Scripts),../$(DBT_VENV)/Scripts/dbt,../$(DBT_VENV)/bin/dbt)
 PYTHON ?= python
 PY     := $(if $(wildcard $(VENV)),$(BIN)/python,$(PYTHON))
 SPARK_DRIVER_MEMORY ?= 4g
@@ -64,6 +66,19 @@ db-down: ## Stop local PostgreSQL warehouse container
 .PHONY: load-local
 load-local: ## Load curated month into local PostgreSQL (requires PG_DSN; SERVICE, YEAR, MONTH, LAKE_ROOT)
 	$(PY) -m loader --backend postgres --service $(SERVICE) --year $(YEAR) --month $(MONTH) --lake-root $(LAKE_ROOT)$(if $(RUN_ID), --run-id $(RUN_ID),)
+
+.PHONY: dbt-venv
+dbt-venv: ## Create .venv-dbt and install dbt requirements
+	$(PYTHON) -m venv $(DBT_VENV)
+	@if [ -d "$(DBT_VENV)/Scripts" ]; then \
+		$(DBT_VENV)/Scripts/python -m pip install -r dbt/requirements.txt; \
+	else \
+		$(DBT_VENV)/bin/python -m pip install -r dbt/requirements.txt; \
+	fi
+
+.PHONY: dbt-build
+dbt-build: ## Run dbt seed, snapshot, and build against local PostgreSQL
+	cd dbt && $(DBT_EXE) seed --profiles-dir . --target postgres && $(DBT_EXE) snapshot --profiles-dir . --target postgres && $(DBT_EXE) build --profiles-dir . --target postgres
 
 .PHONY: fmt
 fmt: ## Format with ruff
