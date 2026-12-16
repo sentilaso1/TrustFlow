@@ -249,4 +249,5 @@ Total AWS spend across all setup, testing, and real NYC TLC validation runs to d
 
 - [ ] **Full-year 2024 backfill (`pending`)**: Execute all 12 months of 2024 (`yellow` + `fhvhv`) via `trustflow_backfill_2024`, measure full-year row volume, runtime, and cost, and verify zero-duplicate rerun idempotency.
 - [ ] **Redshift Serverless live run (`pending`)**: Enable `enable_redshift=true`, measure `RedshiftDataApiBackend` `COPY` + `dbt build --target redshift` timings, and tear the workgroup back down.
-- [ ] **GitHub Actions OIDC deploy run (`pending`)**: Execute `.github/workflows/terraform.yml` (`plan` on PR and `apply` in `production`) end to end via federated GitHub OIDC.
+- [x] **Keyless OIDC plan**: `terraform plan` runs on pull requests through GitHub OIDC (immutable `sub` claim pinned to owner and repo IDs) and reports `No changes` against the live stack.
+- [ ] **OIDC apply (`pending`)**: run the `apply` job behind the `production` environment approval.
