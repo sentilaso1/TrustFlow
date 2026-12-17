@@ -165,6 +165,7 @@ Nguyên tắc: **làm local trước, lên cloud sau** để giữ chi phí th�
 | 7 — Airflow 3.4.1 | Xong (local) — trustflow_monthly chạy thật yellow 2024-01 end-to-end trong 192s (ingest→landing check→Spark→Postgres→dbt→reconcile→run_summary); 3 DAG import sạch; đường AWS (Glue deferrable, Redshift Data API) chưa chạy thật |
 | 8 — Observability | Xong local: Grafana 2 dashboard (Data Quality, Pipeline Ops) với dữ liệu thật, ops.* tự ghi sau mỗi run, Airflow StatsD→Prometheus. AWS: 8 metric + 6 alarm + EventBridge Glue-failed + dashboard CloudWatch (đã apply; alarm chờ dữ liệu từ lần chạy Glue tiếp theo) |
 | 9 — Tài liệu & CI/CD | Xong: README với số liệu đo thật, docs/architecture.md, 10 ADR, dbt docs trên GitHub Pages (https://sentilaso1.github.io/TrustFlow/). Deploy OIDC: biến repo + environment `production` (cần duyệt) đã cấu hình; `terraform plan` qua OIDC chạy thật trên PR #1 — "No changes" |
+| 10 — Chạy thật cả năm | Xong 2026-12-17: 280,640,168 dòng vào, 279,863,249 hợp lệ (99.72%), 776,919 cách ly; Glue + Redshift Serverless + dbt mất 31 phút thời gian pipeline (20m45s Glue+load, 8m03s dbt, 2m17s đối soát); đối soát S3 = Athena = Redshift = fct_trips, 0 trip_key trùng; Redshift đã xoá. Chi phí dự án khoảng $8 (có ~$2.2 lãng phí do DELETE lỗi). |
 | 9–10 | Chưa làm |
 
 Ghi chú chi phí: Redshift Serverless và Glue job chỉ tạo khi chạy thật rồi `destroy`; dbt phát triển trên Postgres local.

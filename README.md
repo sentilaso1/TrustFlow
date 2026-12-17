@@ -49,7 +49,7 @@ flowchart LR
 
 ## Results on Real Data
 
-All figures below come from measured runs on NYC TLC January 2024 Parquet files and NYC Open Data (`2v9c-2k7f`).
+All figures below come from measured runs on NYC TLC 2024 Parquet files (January for per-stage numbers, all of 2024 for the backfill) and NYC Open Data (`2v9c-2k7f`).
 
 | Workload / Stage | Environment | Input Rows | Accepted / Output | Quarantined | Measured Runtime / Resource |
 | --- | --- | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ All figures below come from measured runs on NYC TLC January 2024 Parquet files 
 | Warehouse load (`yellow` `2024-01`, `raw.trips`) | PostgreSQL 16 (`COPY` + `DELETE/INSERT`) | `2,926,133` | `2,926,133` (exact replacement on rerun) | — | **52–61 s** standalone (`88.6 s` in DAG) |
 | dbt star schema + tests (`144` nodes) | `dbt-postgres` | `2,926,133` trips + `60,881` base filings | **144 / 144 PASS** (`0` rows on no-op rerun) | — | **45.4 s** in DAG |
 | End-to-end `trustflow_monthly` (`yellow` `2024-01`, `target=local`) | Airflow 3.4.1 (`LocalExecutor`, Docker) | `2,964,624` | `2,926,133` reconciled through `fct_trips` | `38,491` | **192 s** total (`0.2 s` mart reconcile) |
-| Full-year 2024 backfill + Redshift Serverless load | AWS Glue 5.0 + Redshift Data API | *Pending* | *To be measured in full-year run* | *Pending* | **Pending** |
+| **Full-year 2024 backfill** (`yellow` + `fhvhv`, 24 service-months) | AWS Glue 5.0 + Redshift Serverless (8 RPU, Data API) + dbt | `280,640,168` | `279,863,249` (**99.72%**), reconciled S3 = warehouse = `fct_trips`, 0 duplicate `trip_key` | `776,919` | **31 min** of pipeline time: 20 min 45 s Glue + loads (3 months in flight), 8 min 3 s `dbt build` (144 nodes), 2 min 17 s reconcile; Glue 15,964 DPU-s (**~$1.95**) |
 
 ## Data Model
 
@@ -90,6 +90,7 @@ Built in [dbt/](dbt/dbt_project.yml) with portable SQL across PostgreSQL and Red
 | --- | --- | --- | --- | --- |
 | `yellow` `2024-01` | `2,964,624` | `2,926,133` (**98.70%**) | `38,491` | `fare_amount_range`: `37,442` &middot; `dropoff_after_pickup`: `870` &middot; `total_amount_non_negative`: `120` &middot; `trip_distance_mi_range`: `25` &middot; `pickup_in_month`: `18` &middot; `max_duration_24h`: `16` |
 | `fhvhv` `2024-01` | `19,663,930` | `19,663,734` | `196` | `fare_amount_range`: `191` &middot; `duplicate_trip_key`: `3` &middot; `dropoff_after_pickup`: `2` |
+| **All of 2024** (`yellow` + `fhvhv`) | `280,640,168` | `279,863,249` (**99.72%**) | `776,919` | `fare_amount_range`: `749,159` &middot; `dropoff_after_pickup`: `23,190` &middot; `total_amount_non_negative`: `2,860` &middot; `trip_distance_mi_range`: `1,039` &middot; `pickup_in_month`: `420` &middot; `max_duration_24h`: `230` &middot; `duplicate_trip_key`: `21` |
 
 Every run enforces three independent reconciliation checkpoints before reporting success:
 
@@ -231,10 +232,14 @@ Full context, trade-offs, alternatives, and measured evidence live in [docs/adr/
 
 ## Cost & Guardrails
 
-Total AWS spend across all setup, testing, and real NYC TLC validation runs to date is **well under $1**:
+Total AWS spend for the project, measured from Glue DPU-seconds, Redshift charged RPU-seconds and S3 usage (Cost Explorer lags by up to a day), is **about $8**:
+- **Full-year 2024 backfill on Glue `STANDARD`** (24 runs): **~$1.95** (`15,964 DPU-seconds`).
+- **Redshift Serverless for the full-year load, dbt build and reconciliation**: **~$5** (about 14 RPU-hours at 8 RPU). About $2.2 of that was a mistake worth recording: a `DELETE ... USING` on the non-unique month key ran for 44 minutes before it was stopped. The query plan is now checked with `EXPLAIN` before heavy warehouse SQL runs ([dbt/macros/redshift_delete_insert.sql](dbt/macros/redshift_delete_insert.sql)).
 - **Cancelled Glue `FLEX` attempt**: **~$0.27** (`3,293 DPU-seconds` accrued by the driver while executors waited ~25 minutes in `PENDING_EXECUTION` — [ADR 0005](docs/adr/0005-glue-standard-execution-and-timeout-cap.md)).
-- **Production Glue `STANDARD` run (`yellow` `2024-01`, `2 x G.1X`)**: **~$0.03** (`126 s`, `252 DPU-seconds`).
-- **Bootstrap, S3 lake/state, Lambda, Glue Catalog, Athena, CloudWatch**: Free tier or fractions of a cent.
+- **Calibration and single-month Glue runs**: **~$0.4**.
+- **S3 lake (~20 GB), Lambda, Glue Catalog, Athena, CloudWatch**: free tier or cents. Athena counts over the full year scanned 0 bytes (Parquet metadata only).
+
+The Redshift workgroup exists only for the run: it was created with `enable_redshift=true`, capped by a daily usage limit that deactivates it, and destroyed right after the measurements.
 
 | Layer | Active Cost Guardrail |
 | --- | --- |
@@ -247,7 +252,7 @@ Total AWS spend across all setup, testing, and real NYC TLC validation runs to d
 
 ## Roadmap
 
-- [ ] **Full-year 2024 backfill (`pending`)**: Execute all 12 months of 2024 (`yellow` + `fhvhv`) via `trustflow_backfill_2024`, measure full-year row volume, runtime, and cost, and verify zero-duplicate rerun idempotency.
-- [ ] **Redshift Serverless live run (`pending`)**: Enable `enable_redshift=true`, measure `RedshiftDataApiBackend` `COPY` + `dbt build --target redshift` timings, and tear the workgroup back down.
+- [x] **Full-year 2024 backfill**: 280,640,168 rows in, 279,863,249 accepted, 776,919 quarantined; 31 min of pipeline time on Glue + Redshift Serverless + dbt, every service-month reconciled.
+- [x] **Redshift Serverless live run**: Data API loads of all 24 service-months, `dbt build --target redshift` (144 nodes) in 8 min 3 s, then the workgroup destroyed.
 - [x] **Keyless OIDC plan**: `terraform plan` runs on pull requests through GitHub OIDC (immutable `sub` claim pinned to owner and repo IDs) and reports `No changes` against the live stack.
 - [ ] **OIDC apply (`pending`)**: run the `apply` job behind the `production` environment approval.

@@ -76,7 +76,7 @@ flowchart TB
 | Contract ETL | Local PySpark 3.5 (`LocalStorage`) | AWS Glue 5.0 (`2 x G.1X`, `STANDARD`, `S3Storage`) | `contract/trip_contract.py`, `glue/transform.py`, `glue/job.py` |
 | Ad-hoc lake SQL | PySpark / DuckDB / local scripts | Glue Data Catalog (partition projection) + Athena | `infra/terraform/glue.tf`, `infra/terraform/athena.tf` |
 | Warehouse load | PostgreSQL 16 (`psycopg` v3 `COPY FROM STDIN`) | Redshift Serverless (`BatchExecuteStatement` Data API `COPY`) | `loader/load.py`, `loader/schema.py` |
-| Star schema | `dbt-postgres` (`--target postgres`) | `dbt-redshift` (`--target redshift`, pending live run) | `dbt/models/`, `dbt/snapshots/`, `dbt/seeds/` |
+| Star schema | `dbt-postgres` (`--target postgres`) | `dbt-redshift` (`--target redshift`, full-year 2024 run: 144 nodes in 8 min 3 s) | `dbt/models/`, `dbt/snapshots/`, `dbt/seeds/` |
 | Observability | `ops.*` tables + StatsD + Prometheus + Grafana | CloudWatch custom metrics/alarms + EventBridge + SNS | `loader/ops.py`, `glue/metrics.py` |
 
 ---
