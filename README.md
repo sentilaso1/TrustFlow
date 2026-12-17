@@ -138,6 +138,8 @@ Prerequisites: Docker Desktop, Python 3.12, and GNU Make.
 ```bash
 # 1. Create .env and local Python virtual environment
 cp .env.example .env
+# Required: one Fernet key shared by every Airflow container (paste it into AIRFLOW_FERNET_KEY)
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 make venv
 
 # 2. Start PostgreSQL 16, Airflow 3.4.1, StatsD exporter, Prometheus, and Grafana
