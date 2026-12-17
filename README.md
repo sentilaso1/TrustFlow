@@ -257,4 +257,4 @@ The Redshift workgroup exists only for the run: it was created with `enable_reds
 - [x] **Full-year 2024 backfill**: 280,640,168 rows in, 279,863,249 accepted, 776,919 quarantined; 31 min of pipeline time on Glue + Redshift Serverless + dbt, every service-month reconciled.
 - [x] **Redshift Serverless live run**: Data API loads of all 24 service-months, `dbt build --target redshift` (144 nodes) in 8 min 3 s, then the workgroup destroyed.
 - [x] **Keyless OIDC plan**: `terraform plan` runs on pull requests through GitHub OIDC (immutable `sub` claim pinned to owner and repo IDs) and reports `No changes` against the live stack.
-- [ ] **OIDC apply (`pending`)**: run the `apply` job behind the `production` environment approval.
+- [x] **Keyless OIDC apply**: the `apply` job ran from GitHub Actions behind the `production` environment approval, assumed the deployer role through OIDC (no stored AWS keys) and reported `Apply complete! Resources: 0 added, 0 changed, 0 destroyed` against the live stack.
