@@ -169,3 +169,50 @@ Nguyên tắc: **làm local trước, lên cloud sau** để giữ chi phí th�
 | 9–10 | Chưa làm |
 
 Ghi chú chi phí: Redshift Serverless và Glue job chỉ tạo khi chạy thật rồi `destroy`; dbt phát triển trên Postgres local.
+
+## 8. Kế hoạch tiếp theo
+
+### 8.1 Hoàn thiện TrustFlow (ngắn, gần như miễn phí)
+
+| Việc | Vì sao | Chi phí |
+|---|---|---|
+| Task Glue trong Airflow tự dừng job trên AWS khi task lỗi (`stop_job_run_on_kill`, dọn job mồ côi khi trigger lỗi) | Tránh lặp lại sự cố job Glue mồ côi ngày 2026-12-17 | $0 |
+| Dọn S3: xoá `landing/` (tải lại được), cân nhắc giữ `curated/` để demo Athena | S3 là khoản tốn tiền duy nhất còn lại (~$0.47/tháng) | tiết kiệm |
+| Sửa CV: "~270M" → "~280M"; ghi "full-year backfill in 31 min" | Khớp số đo thật | $0 |
+| Bài viết kỹ thuật (blog/LinkedIn): 3 bài học từ lần chạy thật (`RAW` reserved word, Fernet key, DELETE join explosion + EXPLAIN) | Câu chuyện phỏng vấn có số liệu | $0 |
+
+### 8.2 Chuyển sang mảng tài chính: có, và TrustFlow là nền tốt
+
+Những gì ngân hàng / fintech cần nhất ở data engineer, và TrustFlow đã chứng minh được:
+đối soát (reconciliation) tuyệt đối từng dòng, audit trail (`load_audit`, quarantine có lý do), idempotency,
+SCD2 / lịch sử, data contract + phân loại dữ liệu nhạy cảm, IaC + least-privilege IAM.
+
+Khoảng trống cần bù cho mảng tài chính:
+
+| Nhóm | Cần học / làm |
+|---|---|
+| Nghiệp vụ | Sổ cái kép (double-entry), vòng đời giao dịch/thanh toán, tỷ giá, đóng sổ cuối ngày/tháng, báo cáo tài chính (BCTC), khái niệm Basel/IFRS 9 ở mức hiểu |
+| Mô hình dữ liệu | Số tiền dùng `DECIMAL` (không dùng float), lịch ngày làm việc + múi giờ, **bitemporal** (thời điểm hiệu lực vs thời điểm ghi nhận, xử lý restatement) |
+| Kỹ thuật | Streaming (Kafka/Redpanda), CDC từ OLTP (Debezium), Spark Structured Streaming hoặc Flink, bảng Iceberg, lineage (OpenLineage), row-level security, mã hoá/tokenize PII |
+
+### 8.3 Dự án thứ 2 đề xuất: "LedgerFlow" (tài chính, miễn phí là chính)
+
+Mục tiêu: pipeline sổ cái + báo cáo tài chính có đối soát, chạy local bằng Docker, AWS chỉ khi cần demo.
+
+| Nguồn dữ liệu (miễn phí) | Dùng để |
+|---|---|
+| SEC EDGAR Financial Statement Data Sets (số liệu XBRL theo quý) | Fact BCTC theo công ty/kỳ; kiểm tra `Tài sản = Nợ + Vốn chủ`; restatement → bitemporal |
+| Tỷ giá tham chiếu ECB (CSV hằng ngày) / FRED | Quy đổi đa tiền tệ, dimension tỷ giá theo ngày |
+| Giao dịch thanh toán **tổng hợp** (tự sinh, ghi rõ là synthetic) qua Postgres OLTP → CDC | Sổ cái kép, số dư cuối ngày, rule phát hiện bất thường |
+
+Kiến trúc: Postgres (OLTP) → Debezium CDC → Redpanda → Spark Structured Streaming → Iceberg (MinIO local / S3)
+→ dbt (sổ cái, số dư, BCTC) → kiểm tra: tổng Nợ = tổng Có mỗi bút toán, số dư khớp sau mỗi lần đóng sổ,
+dữ liệu trễ (late events) được xử lý idempotent. Tái dùng từ TrustFlow: data contract, quarantine, reconciliation,
+Terraform + OIDC, CI.
+
+Lộ trình gợi ý (mỗi mốc khoảng 1–2 tuần):
+1. Mô hình sổ cái kép + sinh dữ liệu synthetic + data contract tài chính (DECIMAL, ISO 4217, ngày làm việc).
+2. CDC + streaming vào Iceberg, đảm bảo exactly-once / idempotent.
+3. dbt: số dư, đóng sổ, đa tiền tệ; test đối soát.
+4. EDGAR + bitemporal cho restatement; mart BCTC.
+5. Quan sát + bảo mật: lineage, row-level security, PII tokenization; ADR + README có số đo thật.
